@@ -71,6 +71,7 @@ Achados de ambiente (importam para a F1):
 
 - **Conflito de numpy no venv único:** `audio-separator 0.49.1` e `muscriptor 0.4.0` exigem `numpy>=2`; `basic-pitch` sobre TensorFlow 2.14 exige `numpy<2`. Com `numpy 1.26.4` os quatro importaram e rodaram (Basic Pitch incl.), mas é frágil → **F1.1 deve separar o venv do engine por área** (ex.: `engine/venvs/{core,separate,transcribe-bp}`) ou aceitar o pin e testar.
 - TF 2.14 é de 2023 (basic-pitch 0.4.0); sem CUDA usável pelo TF. Para uso pessoal é aceitável (21 s).
+- O pip também acusou conflito lateral: `onnx-weekly 1.25.0.dev…` (dependência do audio-separator) pede `ml_dtypes>=0.5.4` e `protobuf>=6.31.1`, e o basic-pitch/TF fixou `ml-dtypes 0.2.0` e `protobuf 4.25.9`. Não afetou o que rodou (separação e Basic Pitch funcionaram), mas reforça a decisão de venv separado por área.
 - O `events.json` normalizado (258 KB) está em `data/WM8bTdBs-cw/spike/events.json` (formato do contrato: `notes[{startTime,endTime,midiNote,velocity,confidence}]`, `bpm`, `beats`).
 
 Scripts: `spike/f0_transcribe.sh`, `spike/f0_normalize.py`.
