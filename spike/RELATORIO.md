@@ -54,3 +54,46 @@ Observações:
 
 Script reproduzível: `spike/f0_separate.sh`; log em `data/WM8bTdBs-cw/spike/separate.log` e VRAM em `data/WM8bTdBs-cw/spike/vram_sep.log`.
 
+---
+
+## F0.3 — Transcrição (MuScriptor vs Basic Pitch + beat_this)
+
+Status: **parcial** — Basic Pitch + beat_this OK; **MuScriptor bloqueado por licença HF (ação do Roberto)**.
+
+| Motor | Situação | Tempo | Observações |
+| :-- | :-- | :-- | :-- |
+| **MuScriptor 0.4.0** (small) | ❌ não baixou pesos | falha em 3,2 s | Pede aceite em `https://huggingface.co/MuScriptor/muscriptor-small` + `HF_TOKEN`. Instalado; instrumentos disponíveis incluem `distorted_electric_guitar`, `clean_electric_guitar`, `acoustic_guitar`. **Pendência: Roberto aceitar a licença CC BY-NC e rodar `hf auth login` (ou exportar `HF_TOKEN`).** |
+| **Basic Pitch 0.4.0** (TensorFlow 2.14, CPU) | ✅ | **21,2 s** para 464 s → **0,046×** | TF não vê a GPU ("Could not find cuda drivers") — roda em CPU mesmo; 2 284 notas (durações medianas 232 ms, MIDI 33–102, 7 notas/min … 499/min conforme a seção); saídas: CSV 212 KB, MIDI 41 KB, `.npz` 70 MB (posteriores/bends). CSV não traz confiança por nota. |
+| **beat_this 1.1.0** (GPU) — no stem de guitarra | ⚠️ instável | — | 1 041 beats; IOI mediano 0,38 s → "158 BPM", com IOIs misturando 0,60 s e 0,18 s (62→230 beats/min). Guitarra sozinha (sem bateria) confunde o tracker. |
+| **beat_this 1.1.0** (GPU) — no `mix.wav` | ✅ | **6,6 s** (28,2 s na 1ª vez com download de 77 MB do checkpoint) | 980 beats; IOI mediano 0,52 s → **115,4 BPM** (One é ~112–115; Chordify lista 115). **Decisão: beat_this roda no mix (ou no stem de drums), nunca no stem de guitarra.** |
+
+Achados de ambiente (importam para a F1):
+
+- **Conflito de numpy no venv único:** `audio-separator 0.49.1` e `muscriptor 0.4.0` exigem `numpy>=2`; `basic-pitch` sobre TensorFlow 2.14 exige `numpy<2`. Com `numpy 1.26.4` os quatro importaram e rodaram (Basic Pitch incl.), mas é frágil → **F1.1 deve separar o venv do engine por área** (ex.: `engine/venvs/{core,separate,transcribe-bp}`) ou aceitar o pin e testar.
+- TF 2.14 é de 2023 (basic-pitch 0.4.0); sem CUDA usável pelo TF. Para uso pessoal é aceitável (21 s).
+- O `events.json` normalizado (258 KB) está em `data/WM8bTdBs-cw/spike/events.json` (formato do contrato: `notes[{startTime,endTime,midiNote,velocity,confidence}]`, `bpm`, `beats`).
+
+Scripts: `spike/f0_transcribe.sh`, `spike/f0_normalize.py`.
+
+---
+
+## F0.4 — Cifras por janela + letra sincronizada (LRCLIB)
+
+Status: **OK (mecanismo) / acurácia fraca nas cifras** — documento para a F1.5 melhorar.
+
+**Letra (LRCLIB):**
+
+- Busca `GET /api/search?track_name=One&artist_name=Metallica` (com `User-Agent: RockLab/0.1 (...)`): 20 resultados; escolhido o `id=8019152` (álbum *Freeze 'Em All*, `duration=464.0` s) que casa com `mix.wav` (464,47 s) com 0,47 s de diferença.
+- `GET /api/get/8019152`: `syncedLyrics` presente (44 linhas; primeira em 01:46.06, última em 05:23.02), `hasWordSync: false`, `hasLyricsfile: true` (o lyricsfile traz `start_ms`/`end_ms` por linha). Salvo em `data/WM8bTdBs-cw/spike/lyrics.lrc`.
+- Conclusão: o casamento por duração ±2 s funciona para One; o `syncedLyrics`/`lyricsfile` do LRCLIB é bom o suficiente para a faixa de letra.
+
+**Acordes (protótipo a partir dos eventos do Basic Pitch, `spike/f0_chords.py`):**
+
+- Grade: 205 compassos a partir do `beats_mix.txt` (beat 0,520 s → **bar 2,08 s, BPM 115,4**).
+- Por compasso: classes de altura ponderadas por sobreposição × velocity, casadas por dot product com 8 qualidades × 12 raízes, com "stickiness" (só troca se o ganho > 0,10).
+- Resultado: **sequência ruidosa** — `Bm Gmaj7×5 D Gsus2 Bsus4 Bm G×4 Dmaj7×2 …`; aparecem `Gsus2`, `Bsus4`, `Fmaj7×17` etc. Confiança média **0,05**. Funciona mecanicamente (205 compassos, 100% cobertos, JSON em `chords.json`), mas a acurácia é fraca.
+- Por que: a mixagem distorcida gera transcrição saturada (2 284 notas) com pouca separação de vozes; o vocabulário e o score do protótipo não usam a nota do baixo nem priors harmônicos.
+- **Pistas para a F1.5:** usar `bass.wav` (e a nota mais grave da guitarra) para a fundamental; janela por tempo (2 tempos) além do compasso; pré-selecionar vocabulário (maj, min, 7, m7, sus4 — sem `maj7/sus2/dim` exóticos); penalidade de troca maior; comparar contra a progressão de referência (ProChords lista Em / C / D; Songsterr: E minor, E standard). Se ainda ficar ruim: modelo dedicado atrás da mesma interface (ADR-05).
+- **Tom/afinação:** classes de altura por peso: **D 21,7 % · G 18,3 % · B 14,9 % · E 14,5 % · F# 11,4 % · A 8,6 % · F 4,0 %** — conjunto compatível com E menor/E dórico (Em–C–D: E G B C D F# A). Confere com Songsterr (E minor, E standard) → **para a One não há meio-tom abaixo**; a afinação padrão EADGBE serve. (Ainda assim, o pipeline deve guardar `tuning` e oferecer meio-tom abaixo, porque outras músicas terão.)
+
+
