@@ -13,9 +13,9 @@ VENV="engine/.venv"
 INST="distorted_electric_guitar"
 
 mkdir -p "$S"
-if [ ! -f "$S/events_muscriptor.json" ]; then
+if [ ! -f "$S/events_muscriptor_${MODEL}.json" ]; then
   echo "== json ($MODEL)"
-  "$VENV/bin/muscriptor" transcribe "$GTR" -f json -o "$S/events_muscriptor.json" \
+  "$VENV/bin/muscriptor" transcribe "$GTR" -f json -o "$S/events_muscriptor_${MODEL}.json" \
     --model "$MODEL" --instruments "$INST" > "$S/muscriptor_${MODEL}_json.log" 2>&1
 fi
 
