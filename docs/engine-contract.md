@@ -1,0 +1,126 @@
+# Contrato do engine (`rocklab-engine`)
+
+O engine é uma CLI Python. O servidor Node **nunca faz inferência**: ele spawna a CLI, lê o progresso
+em stderr e o resultado em stdout, e grava no banco. Este documento é o contrato que as duas partes
+seguem.
+
+```
+rocklab-engine <subcomando> ... 
+  stderr:  PROGRESS <0-100> <mensagem>     (uma linha por evento, flush imediato)
+  stdout:  uma única linha JSON            (resultado da etapa OU {"error": {...}})
+  exit:    0 = sucesso; 1 = erro (JSON de erro); 130 = interrompido
+```
+
+## Subcomandos
+
+| Comando | Entrada | Artefatos em `<song_dir>/` |
+| :-- | :-- | :-- |
+| `version` | — | — (imprime versão, python, contrato) |
+| `import <url\|arquivo> [--out DIR] [--force]` | URL do YouTube ou caminho local | `video.mp4`, `mix.wav`, `meta.json`, `video.jpg`, `logs/yt-dlp.log` |
+| `separate <dir> [--model htdemucs_6s.yaml] [--skip] [--force]` | `mix.wav` | `stems/{guitar,vocals,drums,bass,piano,other}.wav`, `logs/separate.log` |
+| `transcribe <dir> [--engine muscriptor\|basic_pitch] [--model small\|medium] [--instrument …] [--force]` | `stems/guitar.wav` (ou `mix.wav`) + `mix.wav` | `events.json`, `beats.json`, `work/…` (saídas cruas do motor), `logs/*.log` |
+| `chords <dir> [--force]` | `events.json`, `beats.json`, `stems/bass.wav` (opcional) | `chords.json` |
+| `lyrics <dir> [--lrclib-id N] [--tolerance 2.0] [--no-align] [--force]` | `meta.json`, `stems/vocals.wav`, `lyrics.txt` (opcional) | `lyrics.json`, `lyrics.lrc` (quando LRCLIB) |
+| `arrange <dir> [--tuning EADGBE\|HALF_DOWN\|DROP_D] [--capo N] [--time-signature 4/4] [--force]` | `events.json`, `beats.json`, `meta.json` | `tab.alphatex`, `tab.json` |
+| `process <url\|arquivo> [--out DIR] [mesmas flags]` | — | roda as 6 etapas em ordem |
+
+**Idempotência (regra de ouro):** toda etapa verifica o artefato de saída antes de rodar; se ele
+existe (e `--force` não foi passado), a etapa imprime `PROGRESS 100 <etapa> em cache — pulando` e
+retorna `{"cached": true, ...}` sem trabalho. `process` também aceita `--no-separate` (modo "só
+violão/guitarra": copia `mix.wav` para `stems/guitar.wav`).
+
+### Códigos de erro (`{"error": {"code", "message", "details"}}`)
+
+`INVALID_URL`, `NOT_FOUND`, `VIDEO_UNAVAILABLE`, `PRIVATE_VIDEO`, `MEMBERS_ONLY`, `AGE_RESTRICTED`,
+`BOT_CHECK`, `DOWNLOAD_FAILED`, `INGEST_FAILED`, `FFPROBE_FAILED`, `SEPARATE_FAILED`,
+`TRANSCRIBE_FAILED`, `UNKNOWN_ENGINE`, `UNKNOWN_TUNING`, `MISSING_INPUT`, `LRCLIB_UNREACHABLE`,
+`MISSING_TOOL`, `INTERNAL`.
+
+`lyrics` é a única etapa em que "não achei letra" **não** é erro: termina com `exit 0` e
+`{"source": "none", "reason": "..."}` (etapa não derruba o pipeline).
+
+## Artefatos (JSON)
+
+### `meta.json`
+`{ id, sourceType: "youtube"|"file", sourceUrl, title, channel, uploadDate, durationSec, thumbnail,
+   files: {video, mix, thumbnail}, webpageUrl }`
+
+### `events.json` (contrato de notas — usado por chords/arrange/player)
+```json
+{
+  "stage": "transcribe", "engine": "muscriptor", "engineVersion": "0.4.0", "model": "small",
+  "instrument": "distorted_electric_guitar", "sourceStem": "guitar.wav",
+  "params": { "instrument": "…", "model": "small" },
+  "bpm": 101.57,                 // mediana do mapa de tempo (MuScriptor) — ou null
+  "bpmMap": [ { "time": 20.5, "bpm": 133.6 }, … ],   // 133 mudanças na One
+  "beatGrid": "beats.json",
+  "noteCount": 3681,
+  "notes": [ { "startTime": 20.55, "endTime": 20.75, "midiNote": 47,
+               "velocity": null, "confidence": null, "instrument": "…" } ],
+  "source": { … caminhos dos arquivos crus do motor … }
+}
+```
+`notes[]` ordenado por `startTime`. `midiNote` = 0–127 (nota MIDI; sem string/fret — isso é `arrange`).
+
+### `beats.json` (grade de tempo — **sempre do MIX**, nunca do stem de guitarra)
+`{ bpm, bpmFiltered, medianIoi, medianIoiFiltered, beats: [t0, t1, …] }` (beat_this 1.1.0).
+`bpm` = 60/IOI mediano cru; `bpmFiltered` = mediana dos IOIs em [0,2, 1,2] s (músicas com seção em
+tempo dobrado dão números diferentes — ver RELATORIO F0.3).
+
+### `chords.json`
+```json
+{
+  "stage": "chords", "bpm": 101.57, "window": "bar", "bassUsed": true,
+  "key": { "root": "E", "mode": "minor", "correlation": 0.864 },
+  "vocabulary": ["Em","G","Am","Bm","C","D","Em7","Am7","B7"],
+  "bars": [ { "measure": 1, "startTime": 20.52, "endTime": 22.6, "beat": 4,
+              "chordName": "G", "confidence": 0.42 } ],
+  "progression": "G G G …"
+}
+```
+Janelas = compassos de 4 batidas do `beats.json` (fallback: grade fixa pelo bpm). Tom estimado por
+correlação de Krumhansl; vocabulário diatônico do tom (tríades + m7 nas menores + V7). `confidence` =
+margem (0–1) do melhor acorde sobre o segundo colocado.
+
+### `lyrics.json`
+```json
+{
+  "stage": "lyrics", "source": "lrclib" | "aligned" | "none", "reason": null,
+  "track": "One", "artist": "Metallica",
+  "matched": { "id": 8019152, "trackName": "One", "artistName": "Metallica", "albumName": "…",
+               "duration": 464.0, "hasWordSync": false, "durationDiff": 0.47 },
+  "lrcPath": "lyrics.lrc",
+  "lines": [ { "startTime": 106.06, "endTime": 110.0, "text": "I can't remember anything",
+               "source": "lrclib" } ]
+}
+```
+- **Nível 1 (lrclib):** busca por título/canal (limpos de "(Official Video)" etc.), casa `duration`
+  ±2 s, lê `lyricsfile` (ms) ou `syncedLyrics` (LRC). `User-Agent` identificado.
+- **Nível 2 (aligned):** se existir `lyrics.txt` na pasta da música (uma linha de letra por linha) e
+  `stems/vocals.wav`, faz alinhamento forçado CTC com `torchaudio.pipelines.MMS_FA` (blocos de 30 s na
+  GPU; ~15 s para 7 min de voz). Precisão medida contra o LRCLIB da One: **|Δ| mediano 0,61 s** no
+  início da linha (algumas linhas erram feio — ver RELATORIO F1.6; é fallback para ao vivo).
+- **Nível 3 (ASR):** não implementado na F1 (fica para a F2/F4 se fizer falta).
+
+### `tab.json` e `tab.alphatex`
+```json
+{
+  "stage": "arrange", "tuning": "EADGBE", "capo": 0, "tuningMidi": [40,45,50,55,59,64],
+  "timeSignature": "4/4", "bpm": 102, "stepSeconds": 0.1302, "gridAnchor": 20.52,
+  "beatsPerBar": 4, "subdivision": 4, "bars": 244,
+  "notes": [ { "startTime": 20.64, "slot": 3, "bar": 0, "midiNote": 47,
+               "string": 4, "fret": 4, "confidence": null, "technique": null } ]
+}
+```
+- `string` em numeração alphaTex (**1 = corda mais aguda**); `fret` 0–22; `capo` desloca a afinação.
+- Digitação por Viterbi (ADR-04): custo interno do acorde (abertura de mão > 4 casas, cordas soltas,
+  cordas graves) + transições `w1·|Δcasa| + w2·Δcorda`; até 160 estados por ataque.
+- `tab.alphatex` é aceito pelo parser oficial do alphaTab 1.9.0 (`ScoreLoader.loadAlphaTex`).
+  Formato: `\title`, `\artist`, `\tempo`, `\track`, `\tuning (E4 B3 G3 D3 A2 E2)`, `\ts (4 4)` e um
+  compasso por linha com `:16`, notas `casa.corda` (acordes entre parênteses) e `r` para pausas.
+  A fase do primeiro compasso assume que `beats[0]` é um tempo forte (limitação conhecida: a F2/F3
+  pode ajustar a fase do downbeat ou permitir offset).
+
+### Arquivos de apoio
+`work/` (saídas cruas do motor: `muscriptor_small.json`, `muscriptor_small.mid`, `bp_out/…`),
+`logs/` (um log por subprocesso), `spike/` (artefatos do spike F0 — fora do contrato).

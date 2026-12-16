@@ -11,6 +11,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+*.egg-info/
+
 # dados do usuário (nunca versionar mídia/banco)
 data/
 *.db

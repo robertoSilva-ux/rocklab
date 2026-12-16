@@ -1,0 +1,11 @@
+{
+  "name": "rocklab-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RockLab — API local (Node + TS + Fastify + Prisma/SQLite). Esqueleto: implementação na F2.",
+  "scripts": {
+    "dev": "echo 'F2: implementar servidor (Fastify + Prisma/SQLite)' && exit 1",
+    "test": "echo 'F2: sem testes ainda' && exit 1"
+  }
+}

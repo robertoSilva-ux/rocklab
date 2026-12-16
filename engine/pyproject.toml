@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rocklab-engine"
+version = "0.1.0"
+description = "RockLab — pipeline de áudio/transcrição (CLI, uso pessoal)"
+requires-python = ">=3.11"
+dependencies = ["mido", "librosa"]
+
+[project.scripts]
+rocklab-engine = "rocklab_engine.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["rocklab_engine*"]

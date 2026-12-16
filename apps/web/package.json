@@ -1,0 +1,11 @@
+{
+  "name": "rocklab-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RockLab — SPA (React + TS + Vite + AlphaTab + WaveSurfer). Esqueleto: implementação na F2/F3.",
+  "scripts": {
+    "dev": "echo 'F2.4/F3: implementar a SPA' && exit 1",
+    "build": "echo 'F2.4/F3: implementar a SPA' && exit 1"
+  }
+}
