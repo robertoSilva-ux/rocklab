@@ -1,0 +1,156 @@
+// RockLab — modelo de dados (SQLite/Prisma 7) — F2.1
+// Convenções:
+//  - SQLite não tem enum → campos String com os valores permitidos comentados;
+//  - JSON é guardado como texto (campos *Json) — a API faz JSON.parse/stringify;
+//  - caminhos de arquivo são RELATIVOS a data/ (nunca absolutos);
+//  - strings/frets do NoteEvent seguem o contrato do engine (string 1 = corda mais aguda).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Song {
+  id                     String          @id @default(cuid())
+  sourceType             String          // youtube | file
+  sourceKey              String          @unique // vídeoId do YouTube ou local-<stem>-<hash>
+  sourceUrl              String
+  title                  String
+  artist                 String?         // canal do YouTube
+  durationSec            Float?
+  thumbnailPath          String?         // relativo a data/<sourceKey>/
+  status                 String          @default("imported") // imported | processing | ready | failed
+  tuning                 String          @default("EADGBE") // EADGBE | HALF_DOWN | DROP_D
+  capo                   Int             @default(0)
+  offsetMs               Int             @default(0) // ajuste fino de sincronia (player)
+  currentTranscriptionId String?         @unique
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+
+  currentTranscription Transcription? @relation("CurrentTranscription", fields: [currentTranscriptionId], references: [id], onDelete: SetNull)
+  transcriptions       Transcription[] @relation("SongTranscriptions")
+  assets               Asset[]
+  jobs                 Job[]
+  lyricLines           LyricLine[]
+}
+
+model Asset {
+  id           String   @id @default(cuid())
+  songId       String
+  kind         String   // VIDEO | MIX | GUITAR | VOCALS | DRUMS | BASS | OTHER | PIANO
+  relativePath String   // relativo a data/  (ex.: WM8bTdBs-cw/stems/guitar.wav)
+  bytes        Int?
+  durationSec  Float?
+  createdAt    DateTime @default(now())
+
+  song Song @relation(fields: [songId], references: [id], onDelete: Cascade)
+
+  @@unique([songId, kind])
+  @@index([songId])
+}
+
+model Job {
+  id            String    @id @default(cuid())
+  songId        String
+  step          String    // IMPORT | SEPARATE | TRANSCRIBE | CHORDS | LYRICS | ARRANGE
+  status        String    @default("queued") // queued | running | done | failed
+  progress      Int       @default(0)
+  message       String?
+  engine        String?   // muscriptor | basic_pitch
+  engineVersion String?
+  paramsJson    String?   // flags passadas ao engine (model, instrument, tuning, force…)
+  errorCode     String?
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  song Song @relation(fields: [songId], references: [id], onDelete: Cascade)
+
+  @@index([songId, step, status])
+  @@index([status, createdAt])
+}
+
+model Transcription {
+  id               String   @id @default(cuid())
+  songId           String
+  parentId         String?
+  version          Int // 1..N por Song (versão nova a cada reprocessamento/edição)
+  instrument       String   @default("GUITAR")
+  engine           String   // muscriptor | basic_pitch
+  engineVersion    String?
+  model            String?
+  tuning           String   @default("EADGBE")
+  capo             Int      @default(0)
+  timeSignature    String   @default("4/4")
+  bpm              Float?
+  bpmMapJson       String? // [{time,bpm}, …] (tempo map do MuScriptor)
+  beatsJson        String? // [t0,t1,…] (grade do beat_this no mix)
+  keyRoot          String? // ex.: "E", "F#"
+  keyMode          String? // major | minor
+  keyCorrelation   Float?
+  overallConfidence Float?
+  paramsJson       String?
+  createdAt        DateTime @default(now())
+
+  song        Song          @relation("SongTranscriptions", fields: [songId], references: [id], onDelete: Cascade)
+  parent      Transcription? @relation("TranscriptionVersions", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Transcription[] @relation("TranscriptionVersions")
+  currentFor  Song?         @relation("CurrentTranscription")
+  noteEvents  NoteEvent[]
+  chordEvents ChordEvent[]
+
+  @@unique([songId, version])
+  @@index([songId])
+}
+
+model NoteEvent {
+  id              String  @id @default(cuid())
+  transcriptionId String
+  startTime       Float
+  endTime         Float
+  midiNote        Int
+  velocity        Int?
+  confidence      Float?
+  string          Int? // 1 = corda mais aguda (alphaTex)
+  fret            Int?
+  technique       String? // bend | slide | hammer-on | pull-off | ghost …
+  source          String  @default("auto") // auto | manual
+
+  transcription Transcription @relation(fields: [transcriptionId], references: [id], onDelete: Cascade)
+
+  @@index([transcriptionId, startTime])
+}
+
+model ChordEvent {
+  id              String  @id @default(cuid())
+  transcriptionId String
+  measure         Int
+  startTime       Float
+  endTime         Float
+  beat            Float   @default(4)
+  chordName       String
+  confidence      Float?
+  source          String  @default("auto") // auto | manual
+
+  transcription Transcription @relation(fields: [transcriptionId], references: [id], onDelete: Cascade)
+
+  @@index([transcriptionId, startTime])
+}
+
+model LyricLine {
+  id              String  @id @default(cuid())
+  songId          String
+  seq             Int
+  startTime       Float
+  endTime         Float
+  text            String
+  source          String // lrclib | aligned | asr | manual
+  wordTimingsJson String? // [{text,startTime,endTime}] (só quando hasWordSync)
+
+  song Song @relation(fields: [songId], references: [id], onDelete: Cascade)
+
+  @@index([songId, seq])
+}
