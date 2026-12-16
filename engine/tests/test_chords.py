@@ -44,3 +44,31 @@ def test_suggest_tuning_drop_d_when_d2_notes():
     notes = [{"midiNote": 38}] * 12 + [{"midiNote": m} for m in range(40, 60)]
     tuning, _ = _suggest_tuning(notes)
     assert tuning == "DROP_D"
+
+
+def test_key_speller_e_minor_sharps_natural_letters():
+    from rocklab_engine.chords import _key_speller
+    n = _key_speller(4, "minor")
+    assert (n[4], n[6], n[7], n[9], n[11], n[0], n[2]) == ("E", "F#", "G", "A", "B", "C", "D")
+    assert n[3] == "D#" and n[8] == "G#"
+
+
+def test_key_speller_f_sharp_major_uses_e_sharp():
+    from rocklab_engine.chords import _key_speller
+    n = _key_speller(6, "major")
+    assert n[6] == "F#" and n[8] == "G#" and n[10] == "A#" and n[11] == "B"
+    assert n[1] == "C#" and n[3] == "D#" and n[5] == "E#"  # pc 5 é E#, não F
+
+
+def test_key_speller_eb_minor_flats():
+    from rocklab_engine.chords import _key_speller
+    n = _key_speller(3, "minor")
+    assert (n[3], n[5], n[6], n[8], n[10], n[11], n[1]) == ("Eb", "F", "Gb", "Ab", "Bb", "Cb", "Db")
+
+
+def test_key_speller_all_keys_have_12_unique_names():
+    from rocklab_engine.chords import _key_speller
+    for root in range(12):
+        for mode in ("major", "minor"):
+            names = _key_speller(root, mode)
+            assert len(names) == 12 and len(set(names)) == 12, (root, mode, names)

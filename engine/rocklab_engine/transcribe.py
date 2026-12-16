@@ -4,9 +4,11 @@ from __future__ import annotations
 import csv
 import json
 import statistics
+import sys
 import tempfile
 from pathlib import Path
 
+from .confidence import CONFIDENCE_SOURCE, apply_heuristic_confidence
 from .contract import EngineError, progress, emit
 from .util import VramMonitor, ensure_dir, read_json, run, venv_bin, write_json
 
@@ -173,34 +175,53 @@ def transcribe(out: Path, engine: str = "muscriptor", model: str = "small",
     src_info: dict = {}
     vram_peak = None
 
+    run_mode = "n/a"
+    muscriptor_grid = None
     if engine == "muscriptor":
         exe = venv_bin("muscriptor")
         json_path = work / f"muscriptor_{model}.json"
         midi_path = work / f"muscriptor_{model}.mid"
+        grid_path = work / f"muscriptor_{model}.grid.json"
+        run_mode = "cache"
         with VramMonitor() as mon:
-            if force or not json_path.exists():
-                progress(5, f"MuScriptor ({model}, {instrument}): transcrevendo (json)")
-                r = run([exe, "transcribe", str(stem), "-f", "json", "-o", str(json_path),
-                         "--model", model, "--instruments", instrument],
-                        log_path=out / "logs" / "muscriptor_json.log")
-                if r.returncode != 0 or not json_path.exists():
-                    raise EngineError("TRANSCRIBE_FAILED", "MuScriptor falhou no json",
-                                      {"raw": (r.stderr or r.stdout or "")[-500:]})
+            if force or not json_path.exists() or not midi_path.exists():
+                # F2.6: passada única (driver interno grava json + midi + grid.json de uma só inferência)
+                progress(5, f"MuScriptor ({model}, {instrument}): transcrevendo (passada única)")
+                r = run([sys.executable, "-m", "rocklab_engine.muscriptor_driver", str(stem),
+                         "--model", model, "--instruments", instrument,
+                         "--json-out", str(json_path), "--midi-out", str(midi_path),
+                         "--grid-out", str(grid_path)],
+                        log_path=out / "logs" / "muscriptor.log")
+                if r.returncode == 0 and json_path.exists() and midi_path.exists():
+                    run_mode = "single"
+                else:
+                    # fallback (comportamento F1): CLI em duas passadas
+                    run_mode = "double-fallback"
+                    progress(10, "MuScriptor: driver único falhou — tentando CLI em duas passadas")
+                    for p in (json_path, midi_path, grid_path):
+                        p.unlink(missing_ok=True)
+                    progress(12, f"MuScriptor ({model}, {instrument}): transcrevendo (json)")
+                    r = run([exe, "transcribe", str(stem), "-f", "json", "-o", str(json_path),
+                             "--model", model, "--instruments", instrument],
+                            log_path=out / "logs" / "muscriptor_json.log")
+                    if r.returncode != 0 or not json_path.exists():
+                        raise EngineError("TRANSCRIBE_FAILED", "MuScriptor falhou no json",
+                                          {"raw": (r.stderr or r.stdout or "")[-500:]})
+                    progress(70, "MuScriptor: transcrevendo (midi — mapa de tempo)")
+                    r = run([exe, "transcribe", str(stem), "-f", "midi", "-o", str(midi_path),
+                             "--model", model, "--instruments", instrument],
+                            log_path=out / "logs" / "muscriptor_midi.log")
+                    if r.returncode != 0:
+                        midi_path.unlink(missing_ok=True)
             else:
-                progress(5, "MuScriptor: reaproveitando json existente em work/")
+                progress(5, "MuScriptor: reaproveitando json/midi existentes em work/")
             notes = _notes_from_muscriptor(json_path)
-            if force or not midi_path.exists():
-                progress(70, "MuScriptor: transcrevendo (midi — mapa de tempo)")
-                r = run([exe, "transcribe", str(stem), "-f", "midi", "-o", str(midi_path),
-                         "--model", model, "--instruments", instrument],
-                        log_path=out / "logs" / "muscriptor_midi.log")
-                if r.returncode != 0:
-                    midi_path.unlink(missing_ok=True)
         vram_peak = mon.peak
         if midi_path.exists():
             bpm_map, bpm = _tempo_map_from_midi(midi_path)
+        muscriptor_grid = read_json(grid_path) if grid_path.exists() else None
         src_info = {"engineVersion": MUSCRIPTOR_VERSION, "model": model,
-                    "json": str(json_path), "midi": str(midi_path)}
+                    "json": str(json_path), "midi": str(midi_path), "runMode": run_mode}
     elif engine == "basic_pitch":
         bp = venv_bin("basic-pitch")
         bp_dir = work / "bp_out"
@@ -227,6 +248,11 @@ def transcribe(out: Path, engine: str = "muscriptor", model: str = "small",
     if not notes:
         raise EngineError("TRANSCRIBE_FAILED", "transcrição vazia")
 
+    # F2.8: confidence heurística (os dois motores não expõem probabilidade)
+    notes = apply_heuristic_confidence(notes)
+    if engine == "muscriptor":
+        params["muscriptorRun"] = run_mode
+
     # batidas no mix (para grade de compassos/acordes) — em cache
     b = _beats(out / "mix.wav", out)
 
@@ -235,6 +261,7 @@ def transcribe(out: Path, engine: str = "muscriptor", model: str = "small",
         "model": model if engine == "muscriptor" else None,
         "instrument": instrument, "sourceStem": stem.name,
         "params": params, "instrumentFeatures": inst_features, "bpm": bpm, "bpmMap": bpm_map,
+        "muscriptorGrid": muscriptor_grid, "confidenceSource": CONFIDENCE_SOURCE,
         "beatGrid": ("beats.json" if b else None),
         "notes": notes,
         "noteCount": len(notes),
@@ -245,4 +272,5 @@ def transcribe(out: Path, engine: str = "muscriptor", model: str = "small",
     return {"stage": "transcribe", "cached": False, "engine": engine, "model": model,
             "events": str(events_path), "noteCount": len(notes), "bpm": bpm,
             "bpmMapSize": len(bpm_map), "beatsBpm": b.get("bpm") if b else None,
+            "runMode": run_mode, "gridBpm": (muscriptor_grid or {}).get("bpm"),
             "vramPeakMB": vram_peak if engine == "muscriptor" else None}

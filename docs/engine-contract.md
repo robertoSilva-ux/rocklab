@@ -146,3 +146,29 @@ margem (0–1) do melhor acorde sobre o segundo colocado.
   `--bar-offset-beats N` (0–3) descarta N tempos iniciais da grade (anacruse/pick-up): o novo
   `gridAnchor` é o tempo seguinte e `barOffsetBeats` vai para o `tab.json` (o `.alphatex` continua
   válido; notas antes do novo âncora caem no slot 0).
+
+
+## Novidades da F2.6 / F2.8 (16/12/2026)
+
+- **`transcribe` MuScriptor em passada única** (`engine/rocklab_engine/muscriptor_driver.py`): o CLI
+  do muscriptor 0.4 só escreve um formato por execução (`-f json` OU `-f midi`), então antes o modelo
+  rodava 2× (medido: JSON-only 124 s de parede na One). O driver importa a API interna
+  (`TranscriptionModel.detect_beat_grid_for` + `transcribe` + `events_to_midi_bytes`) e grava, de
+  **uma inferência**: `work/muscriptor_<model>.json` (mesmo formato do CLI), `.mid` e
+  `.grid.json` (bpm, beatsPerBar, firstDownbeat, steady, onsetDelay, beatSubdivision, beats).
+  Medido na One: **137,1 s de parede** (vs ~240 s para as duas passadas), **3681/3681 notas idênticas**
+  à base da F1 (greedy é determinístico). Se o driver falhar (mudança de API interna) o `transcribe`
+  cai sozinho no caminho CLI em duas passadas (`params.muscriptorRun = single | double-fallback | cache`).
+  As notas continuam vindo do JSON cru: o MIDI desloca as notas em `-onset_delay` para alinhar à grade
+  (visto em `muscriptor/utils/midi.py`), então o MIDI/grid só servem para mapa de tempo/metadados.
+- **`events.json`** ganhou `muscriptorGrid` (o BeatGrid resolvido pelo driver) e `confidenceSource`.
+- **Confiança heurística por nota** (`engine/rocklab_engine/confidence.py`, F2.8): nem MuScriptor 0.4
+  nem Basic Pitch 0.4 expõem probabilidade por nota, então `confidence` vem de uma heurística 0,05–0,95:
+  base 0,80; −0,35 duração < 50 ms; −0,15 duração > 6 s; −0,35 mais de 6 ataques simultâneos; −0,20
+  mais de 4; −0,25 fora do range MIDI 40–86 (E2–D#6). `events.json.confidenceSource` diz que é
+  heurística (não probabilidade do modelo). Na One: 3484 notas 0,8 · 195 0,6 · 1 0,45 · 1 0,25.
+- **Grafia enarmônica por tom** (`chords.py::_key_speller`, F2.8): acordes/vocabulário/tom são
+  grafados pela armadura do tom (relativo maior quando menor): E menor → Em G Am Bm C D; F# maior →
+  F# G#m A#m B C# D#m (pc 5 = E#, não F); Eb menor → Eb F Gb Ab Bb Cb Db. `chords.json` ganhou
+  `spelling: sharps|flats`. Resultado nas músicas: One `G Bm…` (E menor, sharps) — inalterado;
+  Little Wing `D#m G#m7 G#m7 G#m7 A#m…` (antes `Ebm Abm7 Abm7 Abm7 Bbm`); Simple Man `G#m7 F# B…`.

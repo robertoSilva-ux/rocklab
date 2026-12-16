@@ -12,6 +12,47 @@ from .contract import EngineError, progress
 from .util import read_json, write_json
 
 PC = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+LETTERS = ["C", "D", "E", "F", "G", "A", "B"]
+NATURAL_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+SHARP_NAMES = {1: "C#", 3: "D#", 6: "F#", 8: "G#", 10: "A#"}
+FLAT_NAMES = {1: "Db", 3: "Eb", 6: "Gb", 8: "Ab", 10: "Bb"}
+INTERVALS_MAJOR = [0, 2, 4, 5, 7, 9, 11]
+INTERVALS_MINOR = [0, 2, 3, 5, 7, 8, 10]
+
+
+def _prefers_flats(root_pc: int, mode: str) -> bool:
+    """Bemóis ou sustenidos pela armadura do tom (relativo maior no caso menor)."""
+    rel = (root_pc + 3) % 12 if mode == "minor" else root_pc
+    if mode == "minor":
+        return rel in (5, 10, 3, 8, 1, 6)  # F, Bb, Eb, Ab, Db, Gb (ex.: Eb menor → Gb maior)
+    return rel in (5, 10, 3, 8, 1)          # F, Bb, Eb, Ab, Db
+
+
+def _key_speller(root_pc: int, mode: str) -> list[str]:
+    """Nomes das 12 classes de altura grafados conforme o tom (F2.8).
+
+    F# maior → F# G# A# B C# D# E# (pc 5 vira E#, não F); Eb menor → Eb F Gb Ab Bb Cb Db;
+    E menor → E F# G A B C D; cromáticos usam a direção acidental do tom.
+    """
+    flats = _prefers_flats(root_pc, mode)
+    if root_pc in NATURAL_PC.values():
+        root_letter = next(L for L, pc in NATURAL_PC.items() if pc == root_pc)
+    else:
+        root_letter = (FLAT_NAMES if flats else SHARP_NAMES)[root_pc][0]
+    idx = LETTERS.index(root_letter)
+    intervals = INTERVALS_MINOR if mode == "minor" else INTERVALS_MAJOR
+    names: list[str | None] = [None] * 12
+    for deg, iv in enumerate(intervals):
+        pc = (root_pc + iv) % 12
+        letter = LETTERS[(idx + deg) % 7]
+        diff = (pc - NATURAL_PC[letter] + 6) % 12 - 6  # acidente mais curto (-2..+2)
+        names[pc] = letter + ("#" * diff if diff > 0 else "b" * (-diff))
+    fallback = FLAT_NAMES if flats else SHARP_NAMES
+    naturals = {0: "C", 2: "D", 4: "E", 5: "F", 7: "G", 9: "A", 11: "B"}
+    for pc in range(12):
+        if names[pc] is None:
+            names[pc] = fallback.get(pc) or naturals[pc]
+    return [str(n) for n in names]
 QUALITIES = {"": [0, 4, 7], "m": [0, 3, 7], "7": [0, 4, 7, 10], "m7": [0, 3, 7, 10]}
 MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
 MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
@@ -166,7 +207,8 @@ def chords(out: Path, force: bool = False) -> dict:
     key_root, key_mode, key_r = _estimate_key(_norm([sum(w[i] for w in chromas) for i in range(12)]))
     states = _diatonic_states(key_root, key_mode)
     templates = [_template(r, q) for r, q in states]
-    progress(20, f"tom estimado: {PC[key_root]} {key_mode} (r={key_r}); {len(states)} acordes no vocabulário")
+    names = _key_speller(key_root, key_mode)
+    progress(20, f"tom estimado: {names[key_root]} {key_mode} (r={key_r}); {len(states)} acordes no vocabulário")
 
     emis: list[list[float]] = []
     for k, (a, b) in enumerate(wins):
@@ -209,15 +251,16 @@ def chords(out: Path, force: bool = False) -> dict:
         ranked = sorted(((emis[k][i], i) for i in range(n_states)), reverse=True)
         margin = ranked[0][0] - ranked[1][0]
         bars.append({"measure": k + 1, "startTime": round(a, 3), "endTime": round(b, 3),
-                     "beat": 4, "chordName": PC[r] + q, "confidence": round(min(1.0, max(margin, 0.0) * 3), 3)})
+                     "beat": 4, "chordName": names[r] + q, "confidence": round(min(1.0, max(margin, 0.0) * 3), 3)})
     suggested, reason = _suggest_tuning(notes)
     obj = {"stage": "chords", "bpm": bpm, "window": "bar", "bassUsed": bass is not None,
-           "key": {"root": PC[key_root], "mode": key_mode, "correlation": key_r},
+           "key": {"root": names[key_root], "mode": key_mode, "correlation": key_r},
+           "spelling": "flats" if _prefers_flats(key_root, key_mode) else "sharps",
            "suggestedTuning": suggested, "suggestedTuningReason": reason,
-           "vocabulary": [PC[r] + q for r, q in states],
+           "vocabulary": [names[r] + q for r, q in states],
            "bars": bars, "progression": " ".join(x["chordName"] for x in bars)}
     write_json(chords_path, obj)
     progress(100, f"chords ok ({len(bars)} compassos)")
     return {"stage": "chords", "cached": False, "bars": len(bars), "bassUsed": bass is not None,
-            "key": f"{PC[key_root]} {key_mode}", "suggestedTuning": suggested,
+            "key": f"{names[key_root]} {key_mode}", "suggestedTuning": suggested,
             "first8": [x["chordName"] for x in bars[:8]]}
