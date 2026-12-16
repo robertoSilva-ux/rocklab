@@ -9,6 +9,9 @@ description = "RockLab — pipeline de áudio/transcrição (CLI, uso pessoal)"
 requires-python = ">=3.11"
 dependencies = ["mido", "librosa"]
 
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
 [project.scripts]
 rocklab-engine = "rocklab_engine.cli:main"
 

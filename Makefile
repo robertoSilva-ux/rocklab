@@ -25,4 +25,4 @@ process-one:
 
 test:
 	$(PY)/python -m py_compile engine/rocklab_engine/*.py
-	@echo "compile ok"
+	cd engine && .venv/bin/python -m pytest tests -q

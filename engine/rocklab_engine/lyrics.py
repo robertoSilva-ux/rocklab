@@ -69,27 +69,23 @@ def _lrc_to_lines(lrc: str) -> list[dict]:
             text = re.sub(r"\[.*?\]", "", raw).strip()
             entries.append((round(ts, 3), text))
     entries.sort(key=lambda e: e[0])
-    lines = []
-    for i, (ts, text) in enumerate(entries):
-        nxt = entries[i + 1][0] if i + 1 < len(entries) else None
-        if text:
-            lines.append({"startTime": ts, "endTime": nxt, "text": text, "source": "lrclib"})
-    # completa endTime com a próxima linha (mesmo se havia gap instrumental)
+    lines = [{"startTime": ts, "endTime": None, "text": text, "source": "lrclib"}
+             for ts, text in entries if text]
+    # endTime = início da próxima linha com texto (linha vazia = gap instrumental) ou start + 5 s
     for i, ln in enumerate(lines):
         nxt = lines[i + 1]["startTime"] if i + 1 < len(lines) else None
-        if ln["endTime"] is None:
-            ln["endTime"] = nxt if nxt is not None else ln["startTime"] + 5.0
+        ln["endTime"] = nxt if nxt is not None else round(ln["startTime"] + 5.0, 3)
     return lines
 
 
 def _lyricsfile_to_lines(yaml_text: str) -> list[dict] | None:
-    # lyricsfile: "lines:\n- text: ...\n  start_ms: 106060\n  end_ms: 110000"
-    blocks = re.findall(r"- text: '?(.*?)'?\n\s+start_ms: (\d+)\n\s+end_ms: (\d+)", yaml_text)
-    if not blocks:
-        # tenta com aspas duplas
-        blocks = re.findall(r'- text: "(.*?)"\n\s+start_ms: (\d+)\n\s+end_ms: (\d+)', yaml_text)
+    """lyricsfile (yaml): "- text: ...\n  start_ms: N\n  end_ms: N" (aspas simples, duplas ou nenhuma)."""
+    blocks = re.findall(r"- text:[ \t]*(.*)\n\s+start_ms:[ \t]*(\d+)\n\s+end_ms:[ \t]*(\d+)", yaml_text)
     lines = []
-    for text, a, b in blocks:
+    for raw, a, b in blocks:
+        text = raw.strip()
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+            text = text[1:-1]
         if text.strip():
             lines.append({"startTime": round(int(a) / 1000, 3), "endTime": round(int(b) / 1000, 3),
                           "text": text.strip(), "source": "lrclib"})
