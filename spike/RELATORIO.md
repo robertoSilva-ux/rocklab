@@ -58,11 +58,11 @@ Script reproduzível: `spike/f0_separate.sh`; log em `data/WM8bTdBs-cw/spike/sep
 
 ## F0.3 — Transcrição (MuScriptor vs Basic Pitch + beat_this)
 
-Status: **parcial** — Basic Pitch + beat_this OK; **MuScriptor bloqueado por licença HF (ação do Roberto)**.
+Status: **OK** — MuScriptor small (padrão) + Basic Pitch (fallback) + beat_this (no mix).
 
 | Motor | Situação | Tempo | Observações |
 | :-- | :-- | :-- | :-- |
-| **MuScriptor 0.4.0** (small) | ❌ não baixou pesos | falha em 3,2 s | Pede aceite em `https://huggingface.co/MuScriptor/muscriptor-small` + `HF_TOKEN`. Instalado; instrumentos disponíveis incluem `distorted_electric_guitar`, `clean_electric_guitar`, `acoustic_guitar`. **Pendência: Roberto aceitar a licença CC BY-NC e rodar `hf auth login` (ou exportar `HF_TOKEN`).** |
+| **MuScriptor 0.4.0** (small, GPU) | ✅ (após aceite CC BY-NC + `hf auth login`, 16/12) | **111,5 s** só transcrever (114,9 s com download do `small`) → **0,24×** | 3 681 notas; **MIDI 40–86 = exatamente o range da guitarra** (E2–D#6); duração mediana 190 ms; VRAM pico **1 823 MB** (≈ 650 MB acima do baseline). JSON = eventos start/end (`spike/events_muscriptor_small.json`); MIDI (`muscriptor_small.mid`) traz **mapa de tempo com 133 mudanças** (133,6 → 119,2 → 105,1 → 98,8 BPM no início; track `distorted electric guitar`). |
 | **Basic Pitch 0.4.0** (TensorFlow 2.14, CPU) | ✅ | **21,2 s** para 464 s → **0,046×** | TF não vê a GPU ("Could not find cuda drivers") — roda em CPU mesmo; 2 284 notas (durações medianas 232 ms, MIDI 33–102, 7 notas/min … 499/min conforme a seção); saídas: CSV 212 KB, MIDI 41 KB, `.npz` 70 MB (posteriores/bends). CSV não traz confiança por nota. |
 | **beat_this 1.1.0** (GPU) — no stem de guitarra | ⚠️ instável | — | 1 041 beats; IOI mediano 0,38 s → "158 BPM", com IOIs misturando 0,60 s e 0,18 s (62→230 beats/min). Guitarra sozinha (sem bateria) confunde o tracker. |
 | **beat_this 1.1.0** (GPU) — no `mix.wav` | ✅ | **6,6 s** (28,2 s na 1ª vez com download de 77 MB do checkpoint) | 980 beats; IOI mediano 0,52 s → **115,4 BPM** (One é ~112–115; Chordify lista 115). **Decisão: beat_this roda no mix (ou no stem de drums), nunca no stem de guitarra.** |
@@ -74,7 +74,24 @@ Achados de ambiente (importam para a F1):
 - O pip também acusou conflito lateral: `onnx-weekly 1.25.0.dev…` (dependência do audio-separator) pede `ml_dtypes>=0.5.4` e `protobuf>=6.31.1`, e o basic-pitch/TF fixou `ml-dtypes 0.2.0` e `protobuf 4.25.9`. Não afetou o que rodou (separação e Basic Pitch funcionaram), mas reforça a decisão de venv separado por área.
 - O `events.json` normalizado (258 KB) está em `data/WM8bTdBs-cw/spike/events.json` (formato do contrato: `notes[{startTime,endTime,midiNote,velocity,confidence}]`, `bpm`, `beats`).
 
-Scripts: `spike/f0_transcribe.sh`, `spike/f0_normalize.py`.
+
+**Comparação MuScriptor small × Basic Pitch (mesmo `guitar.wav`, 464 s):**
+
+| Métrica | MuScriptor small | Basic Pitch 0.4.0 |
+| :-- | :-- | :-- |
+| Notas | **3 681** | 2 284 |
+| Range MIDI | **40–86** (= E2–D#6, exatamente a guitarra) | 33–102 (fora do range da guitarra → provável falso positivo) |
+| Duração mediana da nota | 190 ms | 232 ms |
+| Top pitch classes | **E=1 368**, G=470, B=399, D=389, F#=262, A=245 → **E menor** (bate com Songsterr/ProChords) | D=436, E=433, G=393, B=303, F#=224 |
+| Tempo/compasso | mapa de tempo (133 mudanças) embutido no MIDI | não tem (beat_this à parte) |
+| Hardware | GPU, 0,65 GB VRAM | CPU (TF), 21 s |
+| Notas por minuto | 133 → 934 (cresce nas seções pesadas) | 235 → 61 (cai nas seções pesadas) |
+
+- Concordância entre os dois (mesmo pitch, onset ±50 ms): MuScriptor→BP 23,7 %, BP→MuScriptor 38,0 %, **F1 ≈ 29 %** → são transcrições bem divergentes; o range de altura dentro da guitarra e o centro tonal em E menor favorecem o **MuScriptor** como padrão (economia no editor). O Basic Pitch erra menos nas seções limpas? (as contagens/min divergem ao contrário — a validar com gabarito na F1.7).
+- **Decisão:** MuScriptor (small) é o motor padrão; Basic Pitch + beat_this continua como fallback rápido/CPU. `events_muscriptor_norm.json` gerado por `spike/f0_compare.py` já no contrato `notes[]`.
+- **Medium:** tentativa falhou em 16/12 — os pesos `MuScriptor/muscriptor-medium` são *gated* e exigem aceite próprio (o Roberte aceitou apenas o `small`). Para testar o medium: aceitar em `https://huggingface.co/MuScriptor/muscriptor-medium`. Decisão provisória: **small** atende (0,24×, 0,65 GB VRAM, range/tonalidade corretos).
+
+Scripts: `spike/f0_transcribe.sh`, `spike/f0_normalize.py`, `spike/f0_muscriptor.sh`, `spike/f0_compare.py`.
 
 ---
 
