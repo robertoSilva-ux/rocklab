@@ -109,8 +109,34 @@ def _beats(mix: Path, out: Path) -> dict | None:
     return obj
 
 
+def _detect_instrument(stem: Path, out: Path) -> tuple[str, dict]:
+    """Heurística barata de timbre (F2.5): centroide espectral, agudos (>3 kHz) e dinâmica do RMS.
+    Calibrada nos stems das 3 músicas de teste (16/12):
+      One (distorcida): centroid 2194 Hz, hi 0.279 | LW (clean): 1040 Hz, hi 0.117 | SM (live): 1465 Hz, hi 0.113.
+    Regra: distorted se centroid >= 1400 Hz ou hi >= 0.19; acoustic se centroid <= 900 Hz e hi < 0.12;
+    senão clean. (O caso acoustic não tem exemplo no conjunto de teste — limiar provisório.)
+    """
+    import numpy as np
+    import librosa
+    y, sr = librosa.load(str(stem), sr=22050, mono=True)
+    S = np.abs(librosa.stft(y, n_fft=2048, hop_length=512))
+    rms = librosa.feature.rms(S=S)[0]
+    act = rms > (np.percentile(rms, 90) * 0.05)
+    cent = float(np.median(librosa.feature.spectral_centroid(S=S, sr=sr)[0][act]))
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
+    hi = float(S[freqs >= 3000].sum() / max(S.sum(), 1e-9))
+    rms_dyn = float(np.std(rms) / max(np.mean(rms), 1e-9))
+    if cent >= 1400 or hi >= 0.19:
+        inst = "distorted_electric_guitar"
+    elif cent <= 900 and hi < 0.12:
+        inst = "acoustic_guitar"
+    else:
+        inst = "clean_electric_guitar"
+    return inst, {"centroidHz": round(cent, 1), "hiRatio3k": round(hi, 3), "rmsDyn": round(rms_dyn, 3)}
+
+
 def transcribe(out: Path, engine: str = "muscriptor", model: str = "small",
-               instrument: str = "distorted_electric_guitar", force: bool = False) -> dict:
+               instrument: str = "auto", force: bool = False) -> dict:
     out = Path(out)
     events_path = out / "events.json"
     stem = out / "stems" / "guitar.wav"
@@ -128,7 +154,19 @@ def transcribe(out: Path, engine: str = "muscriptor", model: str = "small",
 
     work = ensure_dir(out / "work")
     (out / "logs").mkdir(parents=True, exist_ok=True)
-    params = {"instrument": instrument, "model": model}
+    inst_features = None
+    if instrument == "auto":
+        progress(3, "instrumento: detectando timbre do stem (heurística F2.5)")
+        try:
+            instrument, inst_features = _detect_instrument(stem, out)
+            progress(3, f"instrumento detectado: {instrument} {inst_features}")
+        except Exception as e:  # heurística é best-effort
+            instrument = "distorted_electric_guitar"
+            inst_features = {"error": f"{type(e).__name__}: {e}"}
+    params = {"instrument": instrument, "instrumentRequested": "auto" if inst_features is not None else "manual",
+              "model": model}
+    if inst_features is not None:
+        params["instrumentFeatures"] = inst_features
     bpm_map: list[dict] = []
     bpm: float | None = None
     notes: list[dict] = []
@@ -196,7 +234,7 @@ def transcribe(out: Path, engine: str = "muscriptor", model: str = "small",
         "stage": "transcribe", "engine": engine, "engineVersion": src_info.get("engineVersion"),
         "model": model if engine == "muscriptor" else None,
         "instrument": instrument, "sourceStem": stem.name,
-        "params": params, "bpm": bpm, "bpmMap": bpm_map,
+        "params": params, "instrumentFeatures": inst_features, "bpm": bpm, "bpmMap": bpm_map,
         "beatGrid": ("beats.json" if b else None),
         "notes": notes,
         "noteCount": len(notes),

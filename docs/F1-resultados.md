@@ -9,7 +9,7 @@ Engine: `rocklab-engine` 0.1.0 (`engine/rocklab_engine/`), contrato em `docs/eng
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | a | Metallica — One | 464,5 s | 3 681 | 101,6 (beats: 115,4) | **E menor** (r=0,86) | EADGBE | 244 | 3 681 (0 descartadas) | LRCLIB — 38 linhas (Δ 0,47 s) | ~6 min (etapas rodadas avulsas na F0) |
 | b | Hendrix — Little Wing | 146,5 s | 1 113 | 70,4 (beats: 71,4) | **F# maior** = relativo de **Eb menor** (Hendrix meio-tom abaixo; escrita em E menor) | **HALF_DOWN** | 51 | 1 110 (3 fora do range) | LRCLIB — 12 linhas, **word-sync** (Δ 0,45 s) | **123 s** (0,84×) |
-| c | Lynyrd Skynyrd — Simple Man (live 2015) | 433,1 s | 3 050 | 118,6 (beats: 120,0) | **F# maior** (confere com Acousterr; EADGBE) | EADGBE | 184 | 3 011 (39 fora do range, min MIDI 22 = ruído da plateia) | LRCLIB **falhou** (vídeo 433 s × estúdio 358 s, Δ 73 s) → **alinhamento forçado** com `lyrics.txt` (33 linhas) | **272 s** (0,63×) |
+| c | Lynyrd Skynyrd — Simple Man (live 2015) | 433,1 s | 3 050 | 118,6 (beats: 120,0) | **F# maior**; afinação **HALF_DOWN** (corrigido na F2.5 — ver abaixo) | HALF_DOWN (era EADGBE na F1) | 184 | 3 035 (15 fora do range em HALF_DOWN; em EADGBE eram 39 — min MIDI 22 = ruído da plateia) | LRCLIB **falhou** (vídeo 433 s × estúdio 358 s, Δ 73 s) → **alinhamento forçado** com `lyrics.txt` (33 linhas) | **272 s** (0,63×) |
 
 Os três `tab.alphatex` passam no parser oficial do alphaTab 1.9.0
 (`ScoreLoader.loadAlphaTex` → `ok: true`, 1 track, 1 staff, compassos e 4/4 corretos).
@@ -26,7 +26,7 @@ Observações por música:
   Por isso a tab roda com `--tuning HALF_DOWN` (sem isso, as 36 notas entre MIDI 34–39 caem fora da
   afinação e viram fallback errado — agora são descartadas com aviso). 36 notas < 40 indicam também
   vazamento do baixo no stem de guitarra. BPM 70,4 confere com a partitura (≈ 67–70).
-- **(c) Simple Man (live)** — tom F# maior confere com a referência (Acousterr: F# major, EADGBE).
+- **(c) Simple Man (live)** — tom F# maior; o Acousterr lista EADGBE, mas a Wikipédia e a ficha da School of Rock dizem que o Simple Man foi tocado com **os violões meio-tom abaixo** (escrita em Lá menor/C maior → soa A♭ menor/B maior) e a transcrição tem **24 notas em Eb2 (MIDI 39)**, impossíveis em EADGBE: a corda 6 está em Eb. **Correção de rota (F2.5):** o `suggestedTuning` por encaixe de notas escolhe HALF_DOWN para o Simple Man e para o Little Wing (e EADGBE para a One); o EADGBE do Simple Man na F1 vinha só de referência de tablatura e foi corrigido em `docs/F1-resultados.md`/`testes.md`.
   É o pior caso do pipeline: plateia no stem, 39 notas fora do range (mínimo MIDI 22), letra do
   LRCLIB não casa por duração (oferta: estúdio 357,9 s) → fallback funcionou como planejado
   (`source: none` com `reason` e candidatos; e, com `lyrics.txt` colado, nivel 2 `aligned` gerou 33 linhas).

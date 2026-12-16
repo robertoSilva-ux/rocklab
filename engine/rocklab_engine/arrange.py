@@ -142,16 +142,24 @@ def _viterbi(groups_states: list[list[tuple]]) -> list[tuple]:
     return [groups_states[i][path[i]][1] for i in range(n)]
 
 
-def arrange(out: Path, tuning: str = "EADGBE", capo: int = 0, time_signature: str = "4/4",
+def arrange(out: Path, tuning: str = "auto", capo: int = 0, time_signature: str = "4/4",
             force: bool = False, title: str | None = None, artist: str | None = None,
-            instrument: str = "Guitar") -> dict:
+            instrument: str = "Guitar", bar_offset_beats: int = 0) -> dict:
     out = Path(out)
     events = read_json(out / "events.json")
     if not events:
         raise EngineError("MISSING_INPUT", f"sem events.json em {out} — rode transcribe antes")
-    tuning_key = tuning.upper()
+    tuning_key = str(tuning).upper()
+    if tuning_key == "AUTO":
+        chords_info = read_json(out / "chords.json") or {}
+        tuning_key = str(chords_info.get("suggestedTuning") or "EADGBE").upper()
+        if tuning_key not in TUNINGS:
+            tuning_key = "EADGBE"
+        progress(4, f"afinação sugerida pelo chords.json: {tuning_key}")
     if tuning_key not in TUNINGS:
-        raise EngineError("UNKNOWN_TUNING", f"afinação desconhecida: {tuning} (use {', '.join(TUNINGS)})")
+        raise EngineError("UNKNOWN_TUNING", f"afinação desconhecida: {tuning} (use auto, {', '.join(TUNINGS)})")
+    if not 0 <= int(bar_offset_beats) <= 3:
+        raise EngineError("BAD_ARGUMENT", "bar_offset_beats deve estar entre 0 e 3")
     open_str = TUNINGS[tuning_key]
     beats_info = read_json(out / "beats.json") or {}
     beats = beats_info.get("beats")
@@ -165,6 +173,12 @@ def arrange(out: Path, tuning: str = "EADGBE", capo: int = 0, time_signature: st
     sub = 4  # 16avos
     progress(5, "arrange: grade rítmica")
     grid, step = _grid(beats, bpm, t_end, sub=sub, beats_per_bar=beats_per_bar)
+    if bar_offset_beats:
+        skip = int(bar_offset_beats) * sub
+        if skip >= len(grid) - 1:
+            raise EngineError("BAD_ARGUMENT", f"bar_offset_beats={bar_offset_beats} maior que a grade")
+        grid = grid[skip:]
+        progress(6, f"compasso 1 deslocado em {bar_offset_beats} tempo(s) (novo âncora {grid[0]:.3f}s)")
 
     # notas fora do range da afinação (ex.: vazamento do baixo, erro de oitava) são descartadas
     low = min(open_str) + capo
@@ -258,10 +272,11 @@ def arrange(out: Path, tuning: str = "EADGBE", capo: int = 0, time_signature: st
 
     tab = {"stage": "arrange", "tuning": tuning_key, "capo": capo, "tuningMidi": open_str,
            "timeSignature": time_signature, "bpm": bpm_i, "stepSeconds": round(step, 4),
-           "gridAnchor": grid[0] if grid else 0.0, "beatsPerBar": beats_per_bar, "subdivision": sub,
+           "gridAnchor": grid[0] if grid else 0.0, "barOffsetBeats": int(bar_offset_beats),
+           "beatsPerBar": beats_per_bar, "subdivision": sub,
            "bars": total_bars, "notes": tab_notes, "droppedOutOfRange": dropped}
     write_json(out / "tab.json", tab)
     progress(100, f"arrange ok ({total_bars} compassos, {len(tab_notes)} notas na tab)")
     return {"stage": "arrange", "cached": False, "bars": total_bars, "notes": len(tab_notes),
             "droppedOutOfRange": dropped, "alphatex": str(out / "tab.alphatex"),
-            "tuning": tuning_key, "bpm": bpm_i}
+            "tuning": tuning_key, "bpm": bpm_i, "barOffsetBeats": int(bar_offset_beats)}

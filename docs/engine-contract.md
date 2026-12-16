@@ -18,10 +18,10 @@ rocklab-engine <subcomando> ...
 | `version` | — | — (imprime versão, python, contrato) |
 | `import <url\|arquivo> [--out DIR] [--force]` | URL do YouTube ou caminho local | `video.mp4`, `mix.wav`, `meta.json`, `video.jpg`, `logs/yt-dlp.log` |
 | `separate <dir> [--model htdemucs_6s.yaml] [--skip] [--force]` | `mix.wav` | `stems/{guitar,vocals,drums,bass,piano,other}.wav`, `logs/separate.log` |
-| `transcribe <dir> [--engine muscriptor\|basic_pitch] [--model small\|medium] [--instrument …] [--force]` | `stems/guitar.wav` (ou `mix.wav`) + `mix.wav` | `events.json`, `beats.json`, `work/…` (saídas cruas do motor), `logs/*.log` |
+| `transcribe <dir> [--engine muscriptor\|basic_pitch] [--model small\|medium] [--instrument auto\|distorted_electric_guitar\|clean_electric_guitar\|acoustic_guitar] [--force]` | `stems/guitar.wav` (ou `mix.wav`) + `mix.wav` | `events.json`, `beats.json`, `work/…` (saídas cruas do motor), `logs/*.log` |
 | `chords <dir> [--force]` | `events.json`, `beats.json`, `stems/bass.wav` (opcional) | `chords.json` |
 | `lyrics <dir> [--lrclib-id N] [--tolerance 2.0] [--no-align] [--force]` | `meta.json`, `stems/vocals.wav`, `lyrics.txt` (opcional) | `lyrics.json`, `lyrics.lrc` (quando LRCLIB) |
-| `arrange <dir> [--tuning EADGBE\|HALF_DOWN\|DROP_D] [--capo N] [--time-signature 4/4] [--force]` | `events.json`, `beats.json`, `meta.json` | `tab.alphatex`, `tab.json` |
+| `arrange <dir> [--tuning auto\|EADGBE\|HALF_DOWN\|DROP_D] [--capo N] [--bar-offset-beats 0..3] [--time-signature 4/4] [--force]` | `events.json`, `beats.json`, `meta.json`, `chords.json` (afinação sugerida) | `tab.alphatex`, `tab.json` |
 | `process <url\|arquivo> [--out DIR] [mesmas flags]` | — | roda as 6 etapas em ordem |
 
 **Idempotência (regra de ouro):** toda etapa verifica o artefato de saída antes de rodar; se ele
@@ -124,3 +124,25 @@ margem (0–1) do melhor acorde sobre o segundo colocado.
 ### Arquivos de apoio
 `work/` (saídas cruas do motor: `muscriptor_small.json`, `muscriptor_small.mid`, `bp_out/…`),
 `logs/` (um log por subprocesso), `spike/` (artefatos do spike F0 — fora do contrato).
+
+
+## Novidades da F2.5 (16/12/2026)
+
+- **`transcribe --instrument auto` (padrão)**: heurística de timbre sobre o stem de guitarra —
+  centroide espectral mediano (Hz), razão de energia acima de 3 kHz e dinâmica do RMS (librosa, ~1 s):
+  `distorted_electric_guitar` se centroid ≥ 1400 Hz **ou** hiRatio3k ≥ 0.19; `acoustic_guitar` se
+  centroid ≤ 900 Hz e hiRatio3k < 0.12; senão `clean_electric_guitar`. Medido nas 3 músicas:
+  One `distorted` (2194 Hz / 0.279), Little Wing `clean` (1040 Hz / 0.117), Simple Man `distorted`
+  (1466 Hz / 0.113). Os números vão em `events.json.params.instrumentFeatures` e o pedido original
+  em `params.instrumentRequested` (`auto`|`manual`). **O caso `acoustic` não tem exemplo no conjunto
+  de teste — limiar provisório.** Também vale lembrar: `--instrument` só afeta execuções novas (o
+  cache de `events.json` compara engine+model).
+- **`chords.json` → `suggestedTuning` + `suggestedTuningReason`**: escolhe entre `EADGBE`,
+  `HALF_DOWN` e `DROP_D` por **encaixe das notas** (quantas notas dos eventos caem no range de cada
+  afinação; migalha de 0,5 %/5 notas para trocar) — o tom sozinho não decide (Little Wing e Simple
+  Man dão F# maior). Resultado: One → EADGBE, Little Wing → HALF_DOWN, Simple Man → HALF_DOWN
+  (Simple Man é meio-tom abaixo: 24 notas em Eb2 — corrigido em relação à F1).
+- **`arrange --tuning auto` (padrão)** lê `chords.json.suggestedTuning` (fallback EADGBE);
+  `--bar-offset-beats N` (0–3) descarta N tempos iniciais da grade (anacruse/pick-up): o novo
+  `gridAnchor` é o tempo seguinte e `barOffsetBeats` vai para o `tab.json` (o `.alphatex` continua
+  válido; notas antes do novo âncora caem no slot 0).

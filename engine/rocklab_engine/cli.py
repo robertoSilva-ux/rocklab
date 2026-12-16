@@ -81,7 +81,7 @@ def _cmd_arrange(args) -> int:
     from .arrange import arrange
     song = Path(args.song_dir)
     res = arrange(song, tuning=args.tuning, capo=args.capo, time_signature=args.time_signature,
-                  force=args.force)
+                  force=args.force, bar_offset_beats=args.bar_offset_beats)
     res["out"] = str(song)
     emit(res)
     return 0
@@ -113,7 +113,8 @@ def _cmd_process(args) -> int:
     step("chords", lambda: chords(out, force=args.force))
     step("lyrics", lambda: lyrics(out, force=args.force))
     step("arrange", lambda: arrange(out, tuning=args.tuning, capo=args.capo,
-                                    time_signature=args.time_signature, force=args.force))
+                                    time_signature=args.time_signature, force=args.force,
+                                    bar_offset_beats=getattr(args, "bar_offset_beats", 0)))
     progress(100, "pipeline completo")
     emit({"stage": "process", "out": str(out), "elapsedSec": round(time.time() - t0, 1),
           "stages": {k: {kk: vv for kk, vv in v.items() if kk != "meta"} for k, v in results.items()}})
@@ -148,8 +149,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("song_dir")
     p.add_argument("--engine", choices=["muscriptor", "basic_pitch"], default="muscriptor")
     p.add_argument("--model", default="small", help="small | medium (MuScriptor)")
-    p.add_argument("--instrument", default="distorted_electric_guitar",
-                   choices=["distorted_electric_guitar", "clean_electric_guitar", "acoustic_guitar"])
+    p.add_argument("--instrument", default="auto",
+                   choices=["auto", "distorted_electric_guitar", "clean_electric_guitar", "acoustic_guitar"])
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=_cmd_transcribe)
 
@@ -168,8 +169,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("arrange", help="quantização + Viterbi de digitação → tab.alphatex + tab.json")
     p.add_argument("song_dir")
-    p.add_argument("--tuning", default="EADGBE", choices=["EADGBE", "HALF_DOWN", "DROP_D"])
+    p.add_argument("--tuning", default="auto", choices=["auto", "EADGBE", "HALF_DOWN", "DROP_D"])
     p.add_argument("--capo", type=int, default=0)
+    p.add_argument("--bar-offset-beats", type=int, default=0, choices=[0, 1, 2, 3])
     p.add_argument("--time-signature", default="4/4")
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=_cmd_arrange)
@@ -179,10 +181,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out")
     p.add_argument("--engine", choices=["muscriptor", "basic_pitch"], default="muscriptor")
     p.add_argument("--model", default="small")
-    p.add_argument("--instrument", default="distorted_electric_guitar")
+    p.add_argument("--instrument", default="auto",
+                   choices=["auto", "distorted_electric_guitar", "clean_electric_guitar", "acoustic_guitar"])
     p.add_argument("--no-separate", action="store_true")
-    p.add_argument("--tuning", default="EADGBE", choices=["EADGBE", "HALF_DOWN", "DROP_D"])
+    p.add_argument("--tuning", default="auto", choices=["auto", "EADGBE", "HALF_DOWN", "DROP_D"])
     p.add_argument("--capo", type=int, default=0)
+    p.add_argument("--bar-offset-beats", type=int, default=0, choices=[0, 1, 2, 3])
     p.add_argument("--time-signature", default="4/4")
     p.add_argument("--force", action="store_true")
     p.set_defaults(func=_cmd_process)

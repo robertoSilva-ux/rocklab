@@ -113,6 +113,24 @@ def _bass_chroma(bass_path: Path, wins: list[tuple[float, float]]) -> list[list[
         return None
 
 
+def _suggest_tuning(notes: list[dict]) -> tuple[str, str]:
+    """Sugere a afinação pelo que cabe nela: nota abaixo de E2 só cabe em meio-tom abaixo (F2.5).
+    (O tom sozinho não decide — Little Wing e Simple Man dão F# maior; a diferença é que o Little Wing
+    tem notas em Eb2/E2-B1 que em EADGBE caem fora, e o Simple Man não.)"""
+    from .arrange import MAX_FRET, TUNINGS
+    counts = {}
+    for name, open_str in TUNINGS.items():
+        lo, hi = min(open_str), max(open_str) + MAX_FRET
+        counts[name] = sum(1 for n in notes if lo <= n["midiNote"] <= hi)
+    total = max(len(notes), 1)
+    gain_hd = counts["HALF_DOWN"] - counts["EADGBE"]
+    if counts["DROP_D"] - max(counts["EADGBE"], counts["HALF_DOWN"]) >= max(10, 0.01 * total):
+        return "DROP_D", f"DROP_D cabe {counts['DROP_D']} notas vs EADGBE {counts['EADGBE']} / HALF_DOWN {counts['HALF_DOWN']}"
+    if gain_hd >= max(5, 0.005 * total):
+        return "HALF_DOWN", f"HALF_DOWN cabe {counts['HALF_DOWN']} notas vs EADGBE {counts['EADGBE']} (+{gain_hd})"
+    return "EADGBE", f"EADGBE cabe {counts['EADGBE']} notas (HALF_DOWN {counts['HALF_DOWN']})"
+
+
 def chords(out: Path, force: bool = False) -> dict:
     out = Path(out)
     events = read_json(out / "events.json")
@@ -192,11 +210,14 @@ def chords(out: Path, force: bool = False) -> dict:
         margin = ranked[0][0] - ranked[1][0]
         bars.append({"measure": k + 1, "startTime": round(a, 3), "endTime": round(b, 3),
                      "beat": 4, "chordName": PC[r] + q, "confidence": round(min(1.0, max(margin, 0.0) * 3), 3)})
+    suggested, reason = _suggest_tuning(notes)
     obj = {"stage": "chords", "bpm": bpm, "window": "bar", "bassUsed": bass is not None,
            "key": {"root": PC[key_root], "mode": key_mode, "correlation": key_r},
+           "suggestedTuning": suggested, "suggestedTuningReason": reason,
            "vocabulary": [PC[r] + q for r, q in states],
            "bars": bars, "progression": " ".join(x["chordName"] for x in bars)}
     write_json(chords_path, obj)
     progress(100, f"chords ok ({len(bars)} compassos)")
     return {"stage": "chords", "cached": False, "bars": len(bars), "bassUsed": bass is not None,
-            "key": f"{PC[key_root]} {key_mode}", "first8": [x["chordName"] for x in bars[:8]]}
+            "key": f"{PC[key_root]} {key_mode}", "suggestedTuning": suggested,
+            "first8": [x["chordName"] for x in bars[:8]]}

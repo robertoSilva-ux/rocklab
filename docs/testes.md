@@ -19,3 +19,9 @@ Critério §8 do `requisitos-v4.md`: 3 músicas cobrindo os três cenários.
 ## Gabarito manual
 
 Para o trecho monofônico (solo, 8 compassos) da música (a) — e, se der, do solo da (c) — anotar aqui a transcrição de referência (notas com tempo, altura, corda/casa) usada para medir o acerto de ≥ 80 %.
+
+## Afinação dos vídeos (F2.5, 16/12)
+
+- One: EADGBE (E menor).
+- Little Wing: **HALF_DOWN** (Eb Ab Db Gb Bb Eb — Hendrix meio-tom abaixo; escrita em E menor).
+- Simple Man (live): **HALF_DOWN** (24 notas em Eb2; a Wikipédia diz que todos os violões do Simple Man foram gravados meio-tom abaixo; o EADGBE do Acousterr não vale para esta gravação).
