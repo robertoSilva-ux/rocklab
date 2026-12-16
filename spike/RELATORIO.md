@@ -28,3 +28,29 @@ Observações:
 - O parâmetro de loudness foi aplicado em passada única (`loudnorm` single-pass é medida adaptativa); para o pipeline final, usar duas passadas (medir → aplicar) se a fidelidade de timbre importar.
 
 Script reproduzível: `spike/f0_ingest.sh` (`spike/f0_ingest.sh WM8bTdBs-cw data/WM8bTdBs-cw`).
+
+---
+
+## F0.2 — Separação da guitarra (audio-separator + Demucs htdemucs_6s, RTX 3050 6 GB)
+
+Status: **OK**.
+
+| Item | Resultado |
+| :-- | :-- |
+| Stack | `audio-separator 0.49.1`, `torch 2.11.0+cu128` (CUDA 12.8), `onnxruntime` (só para o import do módulo) |
+| Modelo | `htdemucs_6s.yaml` (Demucs v4, 6 stems) — checkpoint de 53 MB baixado em `data/models/` |
+| Tempo | **93 s** para 464 s de áudio → **0,20× a duração** (≈ 1 minuto e meio por música de 7min45) |
+| VRAM | pico **2 117 MB** medido a 1 Hz (o baseline da máquina, com o Ollama carregado, fica ~1 100 MB → ≈ **1 GB** do modelo) |
+| Saída | `guitar.wav`, `vocals.wav`, `drums.wav`, `bass.wav`, `other.wav`, `piano.wav` (44,1 kHz estéreo; 82 MB cada em WAV) |
+| Níveis (mean/peak) | mix −16,8/−1,5 dB; guitar −21,3/−1,5; vocals −25,1/−1,5; drums −21,6/−1,4; bass −34,0/−9,6; **piano −82,5 dB** (silêncio — coerente com metal); other −42,4 |
+| Catálogo | `audio-separator --list_models` (172 modelos): **só o `htdemucs_6s` tem stem de guitarra**. Os BS/Mel-RoFormer do catálogo são vocais/2-stems (sem guitarra) → para usar um BS-RoFormer de guitarra seria preciso um checkpoint externo ao catálogo (fora do escopo da F0) |
+
+Observações:
+
+- `audio-separator` base (pip sem extras) não instala `onnxruntime`, e o módulo importa `onnxruntime` no topo mesmo para Demucs → foi instalado `onnxruntime` (CPU) por fora, sem reinstalar o torch.
+- Primeira execução falhou porque `AUDIO_SEPARATOR_MODEL_DIR` precisa existir (`mkdir -p data/models`); o script já cria.
+- Modo "só violão" (sem separação): custo ≈ 0 s (cópia de arquivo) — a economia de GPU é de ~90 s por música.
+- **Avaliação subjetiva pendente**: o agente não escuta; o `guitar.wav` da *One* está em `data/WM8bTdBs-cw/stems/guitar.wav` para o Roberto ouvir e anotar o vazamento (voz/bateria). O piano saiu praticamente mudo, o que confirma que o 6s funcionou bem nesse caso.
+
+Script reproduzível: `spike/f0_separate.sh`; log em `data/WM8bTdBs-cw/spike/separate.log` e VRAM em `data/WM8bTdBs-cw/spike/vram_sep.log`.
+
