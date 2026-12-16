@@ -166,6 +166,7 @@ async function applyArtifacts(deps: Deps, song: { id: string; sourceKey: string;
       });
     }
     if (fs.existsSync(path.join(songDir, 'video.mp4'))) await upsertAsset(prisma, song.id, song.sourceKey, dataDir, 'VIDEO', 'video.mp4');
+    if (fs.existsSync(path.join(songDir, 'video_mute.mp4'))) await upsertAsset(prisma, song.id, song.sourceKey, dataDir, 'VIDEO_MUTE', 'video_mute.mp4');
     if (fs.existsSync(path.join(songDir, 'mix.wav'))) await upsertAsset(prisma, song.id, song.sourceKey, dataDir, 'MIX', 'mix.wav');
     return;
   }

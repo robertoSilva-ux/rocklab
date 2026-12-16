@@ -9,6 +9,13 @@ import type { Deps } from './songs.js';
 import { createSongFromUrl, enqueueJobs, jobEvents, songDirFor, videoIdFromUrl } from './songs.js';
 
 const CreateSongBody = z.object({ url: z.string().min(8) });
+const PatchSongBody = z
+  .object({
+    offsetMs: z.number().int().min(-5000).max(5000).optional(),
+    capo: z.number().int().min(0).max(12).optional(),
+  })
+  .refine((b) => b.offsetMs !== undefined || b.capo !== undefined, { message: 'nada para atualizar' });
+
 const ProcessBody = z
   .object({
     force: z.boolean().optional(),
@@ -223,6 +230,18 @@ export function createApp(deps: Deps): FastifyInstance {
     const { id } = req.params as { id: string };
     const detail = await songDetail(prisma, dataDir, id);
     if (!detail) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'música não encontrada' } });
+    return detail;
+  });
+
+  // F3.1: persistir ajustes do player (offsetMs do vídeo vs áudio; capo)
+  app.patch('/api/songs/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const parsed = PatchSongBody.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: { code: 'INVALID_BODY', message: parsed.error.message } });
+    const song = await prisma.song.findUnique({ where: { id } });
+    if (!song) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'música não encontrada' } });
+    await prisma.song.update({ where: { id }, data: parsed.data });
+    const detail = await songDetail(prisma, dataDir, id);
     return detail;
   });
 

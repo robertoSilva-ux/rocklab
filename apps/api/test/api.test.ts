@@ -260,3 +260,21 @@ test('job running órfão volta para queued no boot (requeueOrphanJobs)', async 
   assert.equal(after?.status, 'queued');
   await prisma.job.update({ where: { id: orphan.id }, data: { status: 'failed', message: 'limpeza do teste' } });
 });
+
+test('PATCH /api/songs/:id persiste offsetMs (F3.1) e valida', async () => {
+  const list = (await app.inject({ method: 'GET', url: '/api/songs' })).json().songs;
+  const song = list.find((s: any) => s.sourceKey === 'aaaaaaaaaaa');
+  assert.equal(song.offsetMs, undefined); // lista não traz offsetMs
+  const r = await app.inject({ method: 'PATCH', url: `/api/songs/${song.id}`, payload: { offsetMs: 120 } });
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.json().offsetMs, 120);
+  const g = (await app.inject({ method: 'GET', url: `/api/songs/${song.id}` })).json();
+  assert.equal(g.offsetMs, 120);
+  const bad = await app.inject({ method: 'PATCH', url: `/api/songs/${song.id}`, payload: { offsetMs: 999999 } });
+  assert.equal(bad.statusCode, 400);
+  const empty = await app.inject({ method: 'PATCH', url: `/api/songs/${song.id}`, payload: {} });
+  assert.equal(empty.statusCode, 400);
+  const missing = await app.inject({ method: 'PATCH', url: '/api/songs/nao-existe', payload: { offsetMs: 10 } });
+  assert.equal(missing.statusCode, 404);
+  await app.inject({ method: 'PATCH', url: `/api/songs/${song.id}`, payload: { offsetMs: 0 } });
+});

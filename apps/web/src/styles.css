@@ -399,3 +399,148 @@ a {
   gap: 8px;
   margin-top: 22px;
 }
+
+/* ---------------- player (F3.1) ---------------- */
+.player-cta {
+  justify-content: space-between;
+}
+.player-media {
+  position: relative;
+  background: #000;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  aspect-ratio: 16 / 9;
+  max-height: 62vh;
+  margin: 0 auto 14px;
+  width: 100%;
+}
+.player-media video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  background: #000;
+  cursor: pointer;
+}
+.player-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  font-size: 14px;
+  pointer-events: none;
+  padding: 0 20px;
+  text-align: center;
+}
+.wave-wrap {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 6px 8px 2px;
+  margin-bottom: 12px;
+}
+.wave {
+  width: 100%;
+  min-height: 84px;
+}
+.wave-playhead {
+  position: absolute;
+  top: 6px;
+  bottom: 18px;
+  width: 2px;
+  background: var(--accent-2);
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+.wave-peaks-note {
+  padding: 0 4px 4px;
+}
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.transport .spacer {
+  flex: 1;
+}
+.play-btn {
+  min-width: 104px;
+}
+.time {
+  font-size: 14px;
+  color: var(--muted);
+  margin-left: 6px;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.seg-btn {
+  border: none;
+  border-radius: 0;
+  border-right: 1px solid var(--border);
+}
+.seg-btn:last-child {
+  border-right: none;
+}
+.seg-btn.active {
+  background: var(--bar-bg);
+  font-weight: 700;
+}
+.offset-row {
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.offset-input {
+  width: 88px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+}
+.hints {
+  margin: 4px 0 14px;
+}
+.debug-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.debug-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+}
+.ok-text {
+  color: var(--ok);
+}
+.sync-table {
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 520px;
+}
+.sync-table th,
+.sync-table td {
+  text-align: right;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.sync-table th:first-child,
+.sync-table td:first-child {
+  text-align: left;
+}
+.sync-table th {
+  color: var(--muted);
+  font-weight: 600;
+}

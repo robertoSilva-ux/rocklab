@@ -172,3 +172,14 @@ margem (0–1) do melhor acorde sobre o segundo colocado.
   F# G#m A#m B C# D#m (pc 5 = E#, não F); Eb menor → Eb F Gb Ab Bb Cb Db. `chords.json` ganhou
   `spelling: sharps|flats`. Resultado nas músicas: One `G Bm…` (E menor, sharps) — inalterado;
   Little Wing `D#m G#m7 G#m7 G#m7 A#m…` (antes `Ebm Abm7 Abm7 Abm7 Bbm`); Simple Man `G#m7 F# B…`.
+
+
+## Novidades da F3.1 (16/12/2026)
+
+- **`video_mute.mp4`**: o `import` agora também gera `video_mute.mp4` (ffmpeg `-an -c:v copy
+  -movflags +faststart`, ~0,1 s) e grava `meta.files.videoMute`. Motivo medido: o `<video>` do player
+  é mudo, mas com a faixa de áudio presente o Chromium reconfigura o resampler a cada mudança de
+  `playbackRate` e perde tempo (0,964× com áudio vs. 1,045× no arquivo sem áudio sob a mesma
+  oscilação de rate) — e a correção fina de sincronia usa `playbackRate`. Dirs antigos ganham o
+  remux sozinhos (ramo cache do import) e `apps/api/scripts/backfill-video-mute.ts` registra o
+  Asset `VIDEO_MUTE` para o que já existia.

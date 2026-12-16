@@ -42,12 +42,34 @@ def _clean(value) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
+def _ensure_video_mute(out: Path, video: Path) -> Path | None:
+    """F3.1: `video_mute.mp4` = vídeo sem faixa de áudio (remux -an, cópia, ~0,1 s) para o player.
+
+    O <video> do player é mudo; manter a faixa de áudio e mexer em playbackRate (correção fina de
+    sincronia) faz o Chromium reconfigurar o resampler e o vídeo perder tempo (medido: 0,964× num
+    arquivo com áudio vs. 1,045× no mesmo arquivo sem áudio sob oscilação de rate)."""
+    mute = out / "video_mute.mp4"
+    if mute.exists() and mute.stat().st_size > 0:
+        return mute
+    if not video.exists():
+        return None
+    r = run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(video), "-an",
+             "-c:v", "copy", "-movflags", "+faststart", str(mute)],
+            log_path=out / "logs" / "ffmpeg-mute.log")
+    if r.returncode != 0 or not mute.exists():
+        mute.unlink(missing_ok=True)
+        return None
+    return mute
+
+
 def import_source(source: str, out: Path, force: bool = False) -> dict:
     out = ensure_dir(Path(out))
     meta_path, mix, video = out / "meta.json", out / "mix.wav", out / "video.mp4"
     meta = read_json(meta_path)
 
     if not force and meta_path.exists() and mix.exists() and video.exists():
+        # auto-reparo: dirs antigos sem video_mute.mp4 (F3.1) ganham o remux -an
+        _ensure_video_mute(out, video)
         progress(100, "import em cache — pulando")
         return {"stage": "import", "cached": True, "meta": meta, "out": str(out)}
 
@@ -104,6 +126,7 @@ def import_source(source: str, out: Path, force: bool = False) -> dict:
                 "title": _clean(src.stem), "channel": None, "uploadDate": None,
                 "durationSec": float(ffprobe_duration(video)), "thumbnail": None}
 
+    _ensure_video_mute(out, video)
     write_json(meta_path, meta)
     progress(50, "ffmpeg: extraindo mix.wav (44.1 kHz, estéreo, loudnorm -16 LUFS)")
     r = run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(video), "-vn",
@@ -113,8 +136,8 @@ def import_source(source: str, out: Path, force: bool = False) -> dict:
         raise EngineError("INGEST_FAILED", f"ffmpeg falhou ao extrair mix.wav: {r.stderr.strip()[:300]}")
 
     meta["durationSec"] = round(ffprobe_duration(mix), 3)
-    meta["files"] = {"video": "video.mp4", "mix": "mix.wav",
-                     "thumbnail": meta.get("thumbnail")}
+    meta["files"] = {"video": "video.mp4", "videoMute": ("video_mute.mp4" if (out / "video_mute.mp4").exists() else None),
+                     "mix": "mix.wav", "thumbnail": meta.get("thumbnail")}
     write_json(meta_path, meta)
     progress(100, "import ok")
     return {"stage": "import", "cached": False, "meta": meta, "out": str(out)}

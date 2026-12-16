@@ -26,12 +26,18 @@ O loop do runner (polling de 1 s em `Job`, 1 job pesado por vez) roda dentro do 
 | `GET /api/songs` | lista com status, thumb e job ativo |
 | `GET /api/songs/:id` | música + assets + jobs + **transcrição atual** (notes com string/fret, chords, beats, bpmMap, key) + letras + `needsReprocess`/`missingAssets` |
 | `POST /api/songs/:id/process {force?, engine?, model?, instrument?, tuning?, capo?, skipSeparate?}` | (re)enfileira as etapas pendentes/faltantes — **única porta que enfileira** |
+| `PATCH /api/songs/:id {offsetMs?, capo?}` | persiste ajustes do player (offset vídeo↔áudio, capo); devolve a ficha completa |
 | `DELETE /api/songs/:id` | apaga registros (cascade) + `data/<sourceKey>/` |
 | `GET /api/songs/:id/events` | SSE: `snapshot`, `progress`, `done` (+ heartbeat 15 s) |
 | `GET /api/songs/:id/stream/:kind` | mídia (`video`, `mix`, `guitar`, `vocals`, …, `thumbnail`) com **Range** (206/416) |
 
 Regra de ouro (F2.3): **`GET` nunca cria `Job`**; abrir música pronta é leitura pura; se faltar arquivo,
 `needsReprocess=true` + `missingAssets`.
+
+Assets: `VIDEO` (`video.mp4`), **`VIDEO_MUTE`** (`video_mute.mp4`, vídeo sem faixa de áudio — o player
+usa este para a correção de sincronia por `playbackRate`, ver `docs/engine-contract.md` F3.1),
+`MIX`, `GUITAR`, `VOCALS`, `DRUMS`, `BASS`, `PIANO`, `OTHER`. Para músicas antigas:
+`npm run backfill:video-mute` (remux `-an` + Asset `VIDEO_MUTE`).
 
 ## Testes
 

@@ -137,6 +137,8 @@ export const api = {
   processSong: (id: string, opts: Record<string, unknown> = {}) =>
     req<{ queued: number; jobIds: string[] }>('POST', `/api/songs/${encodeURIComponent(id)}/process`, opts),
   deleteSong: (id: string) => req<{ deleted: boolean }>('DELETE', `/api/songs/${encodeURIComponent(id)}`),
+  updateSong: (id: string, patch: { offsetMs?: number; capo?: number }) =>
+    req<SongDetail>('PATCH', `/api/songs/${encodeURIComponent(id)}`, patch),
 };
 
 export const STAGES = ['IMPORT', 'SEPARATE', 'TRANSCRIBE', 'CHORDS', 'LYRICS', 'ARRANGE'] as const;

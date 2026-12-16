@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LibraryPage } from './pages/LibraryPage';
+import { PlayerPage } from './pages/PlayerPage';
 import { SongPage } from './pages/SongPage';
 
 export interface NavProps {
@@ -22,6 +23,7 @@ function useRoute(): { path: string; navigate: (to: string) => void } {
 
 export function App() {
   const { path, navigate } = useRoute();
+  const player = /^\/songs\/([^/]+)\/player\/?$/.exec(path);
   const m = /^\/songs\/([^/]+)\/?$/.exec(path);
   return (
     <div className="app">
@@ -39,7 +41,13 @@ export function App() {
         <span className="brand-sub">estúdio de estudo pessoal — YouTube → guitarra → tablatura, cifra e letra</span>
       </header>
       <main className="content">
-        {m ? <SongPage id={decodeURIComponent(m[1]!)} navigate={navigate} /> : <LibraryPage navigate={navigate} />}
+        {player ? (
+          <PlayerPage id={decodeURIComponent(player[1]!)} navigate={navigate} />
+        ) : m ? (
+          <SongPage id={decodeURIComponent(m[1]!)} navigate={navigate} />
+        ) : (
+          <LibraryPage navigate={navigate} />
+        )}
       </main>
     </div>
   );

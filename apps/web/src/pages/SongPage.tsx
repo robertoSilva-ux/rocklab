@@ -181,6 +181,15 @@ export function SongPage({ id, navigate }: NavProps & { id: string }) {
         </div>
       )}
 
+      {song.status === 'ready' && tr && (
+        <div className="banner player-cta">
+          <span>Vídeo e áudio estão em cache — abra o player sincronizado (F3).</span>
+          <button className="btn primary" type="button" onClick={() => navigate(`/songs/${song.id}/player`)}>
+            ▶ Abrir player
+          </button>
+        </div>
+      )}
+
       {song.needsReprocess && (
         <div className="banner warn">
           <span>

@@ -1,0 +1,640 @@
+// Player sincronizado (F3.1): vídeo mudo + áudio Web Audio no mesmo relógio.
+// Relógio mestre = posição do áudio (PlayerAudio); o vídeo é corrigido se |Δ| > 40 ms.
+// Expõe window.rocklabPlayer para diagnóstico/medição automática (aceite da F3.1).
+import { useCallback, useEffect, useRef, useState } from 'react';
+import WaveSurfer from 'wavesurfer.js';
+import type { NavProps } from '../App';
+import { api, fmtDuration, type SongDetail } from '../api';
+import { PlayerAudio } from '../player/audioEngine';
+
+interface SyncPoint {
+  t: number;
+  audio: number;
+  video: number;
+  driftMs: number;
+}
+interface MeasureResult {
+  points: SyncPoint[];
+  maxAbsMs: number;
+  ok: boolean;
+  offsetMs: number;
+}
+interface LiveState {
+  audio: number;
+  video: number;
+  driftMs: number;
+  corrections: number;
+}
+
+type SourceKind = 'mix' | 'guitar';
+
+const DRIFT_LIMIT_MS = 40;
+// correção do vídeo durante a reprodução: busca dura acima de 300 ms; senão ajuste suave de velocidade
+const HARD_SEEK_S = 0.4;
+const DEAD_ZONE_S = 0.025;
+// o vídeo do player é video_mute.mp4 (sem faixa de áudio): mexer na velocidade não afeta o som nem
+// reconfigura resampler, então dá para alcançar rápido após um seek durante a reprodução.
+const MAX_RATE_DELTA = 0.25;
+const RATE_GAIN = 2.0;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function seekVideo(v: HTMLVideoElement, t: number): Promise<void> {
+  return new Promise((resolve) => {
+    const vd = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : t;
+    const target = clamp(t, 0, vd);
+    if (Math.abs(v.currentTime - target) < 0.001) {
+      resolve();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      v.removeEventListener('seeked', finish);
+      resolve();
+    };
+    v.addEventListener('seeked', finish);
+    v.currentTime = target;
+    window.setTimeout(finish, 600);
+  });
+}
+
+export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
+  const [song, setSong] = useState<SongDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loadingMsg, setLoadingMsg] = useState<string | null>('carregando música…');
+  const [ready, setReady] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [offsetMs, setOffsetMs] = useState(0);
+  const [hasGuitar, setHasGuitar] = useState(false);
+  const [source, setSource] = useState<SourceKind>('mix');
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [live, setLive] = useState<LiveState>({ audio: 0, video: 0, driftMs: 0, corrections: 0 });
+  const [measure, setMeasure] = useState<MeasureResult | null>(null);
+  const [measuringBusy, setMeasuringBusy] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const waveRef = useRef<HTMLDivElement | null>(null);
+  const wsRef = useRef<WaveSurfer | null>(null);
+  const audioRef = useRef<PlayerAudio | null>(null);
+  const rafRef = useRef(0);
+  const offsetRef = useRef(0);
+  const sourceRef = useRef<SourceKind>('mix');
+  const debugRef = useRef(false);
+  const liveRef = useRef<LiveState>({ audio: 0, video: 0, driftMs: 0, corrections: 0 });
+  const lastUiRef = useRef(0);
+  const lastCorrectionRef = useRef(0);
+  const patchTimer = useRef<number | null>(null);
+  const actionsRef = useRef<Record<string, (...args: never[]) => unknown>>({});
+  const seekResumeRef = useRef(0); // token: busca durante a reprodução pausa os dois e retoma alinhado
+
+  // ---------------------------------------------------------------- carga do áudio + waveform
+  useEffect(() => {
+    let cancelled = false;
+    let ws: WaveSurfer | null = null;
+    let eng: PlayerAudio | null = null;
+    (async () => {
+      try {
+        const s = await api.getSong(id);
+        if (cancelled) return;
+        setSong(s);
+        setOffsetMs(s.offsetMs);
+        offsetRef.current = s.offsetMs;
+        const hasMix = s.assets.some((a) => a.kind === 'MIX');
+        const hasVideo = s.assets.some((a) => a.kind === 'VIDEO' || a.kind === 'VIDEO_MUTE');
+        const guitar = s.assets.some((a) => a.kind === 'GUITAR');
+        setHasGuitar(guitar);
+        if (s.status !== 'ready' || !hasMix || !hasVideo) {
+          setError('Esta música ainda não tem VIDEO/MIX em cache (ou não está pronta). Abra a ficha da música e reprocesse.');
+          setLoadingMsg(null);
+          return;
+        }
+        eng = new PlayerAudio();
+        audioRef.current = eng;
+        setLoadingMsg('decodificando o mix (Web Audio)…');
+        await eng.loadTrack('mix', `/api/songs/${id}/stream/mix`);
+        if (cancelled) {
+          eng.dispose();
+          return;
+        }
+        if (guitar) {
+          setLoadingMsg('decodificando o stem da guitarra…');
+          await eng.loadTrack('guitar', `/api/songs/${id}/stream/guitar`);
+          if (cancelled) {
+            eng.dispose();
+            return;
+          }
+        }
+        eng.setSource('mix');
+        eng.onEnded = () => setPlaying(false);
+        setDuration(eng.duration);
+        setLoadingMsg('desenhando a waveform…');
+        if (waveRef.current) {
+          const peaks = eng.peaks('mix', 1600);
+          ws = WaveSurfer.create({
+            container: waveRef.current,
+            peaks: [peaks],
+            duration: eng.duration,
+            height: 84,
+            normalize: true,
+            fillParent: true,
+            waveColor: '#98a2b3',
+            progressColor: '#e0392b',
+            cursorColor: '#ff6a3d',
+            cursorWidth: 2,
+            interact: true,
+            dragToSeek: true,
+          });
+          wsRef.current = ws;
+          ws.on('interaction', (newTime: number) => {
+            const fn = actionsRef.current['seek'] as ((t: number) => void) | undefined;
+            fn?.(newTime);
+          });
+        }
+        setReady(true);
+        setLoadingMsg(null);
+      } catch (e) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : String(e));
+          setLoadingMsg(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafRef.current);
+      ws?.destroy();
+      wsRef.current = null;
+      audioRef.current?.dispose();
+      audioRef.current = null;
+    };
+  }, [id]);
+
+  // ---------------------------------------------------------------- ações do transporte
+  const doSeek = useCallback((t: number) => {
+    const eng = audioRef.current;
+    if (!eng) return;
+    const clamped = clamp(t, 0, eng.duration);
+    const v = videoRef.current;
+    const wasPlaying = eng.isPlaying();
+    const token = ++seekResumeRef.current;
+    if (wasPlaying) {
+      eng.pause(); // pausa junto: durante o seek o vídeo leva ~100 ms para retomar o decode
+      setPlaying(false);
+    }
+    eng.seek(clamped);
+    setPos(clamped);
+    const targetV = (() => {
+      if (!v) return 0;
+      const vd = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : clamped;
+      return clamp(clamped + offsetRef.current / 1000, 0, vd);
+    })();
+    if (v) {
+      if (wasPlaying) {
+        void seekVideo(v, targetV).then(() => {
+          if (token === seekResumeRef.current && audioRef.current && !audioRef.current.isPlaying()) {
+            const fn = actionsRef.current['play'] as (() => void) | undefined;
+            fn?.();
+          }
+        });
+      } else {
+        v.currentTime = targetV;
+      }
+    }
+    wsRef.current?.setTime(clamped);
+    lastCorrectionRef.current = performance.now();
+  }, []);
+
+  const pauseAll = useCallback(() => {
+    seekResumeRef.current++;
+    const eng = audioRef.current;
+    if (eng?.isPlaying()) eng.pause();
+    videoRef.current?.pause();
+    setPlaying(false);
+  }, []);
+
+  const playAll = useCallback(async () => {
+    const eng = audioRef.current;
+    if (!eng) return;
+    await eng.play();
+    setPlaying(true);
+    const v = videoRef.current;
+    if (v) {
+      try {
+        await v.play();
+      } catch {
+        /* autoplay bloqueado: o loop tenta de novo */
+      }
+    }
+  }, []);
+
+  const togglePlay = useCallback(async () => {
+    const eng = audioRef.current;
+    if (!eng) return;
+    if (eng.isPlaying()) pauseAll();
+    else await playAll();
+  }, [pauseAll, playAll]);
+
+  const applySource = useCallback((kind: SourceKind) => {
+    const eng = audioRef.current;
+    if (!eng) return;
+    if (kind === 'guitar' && !eng.hasTrack('guitar')) return;
+    eng.setSource(kind);
+    sourceRef.current = kind;
+    setSource(kind);
+  }, []);
+
+  const applyOffset = useCallback(
+    (ms: number) => {
+      const v = Math.round(clamp(ms, -5000, 5000));
+      offsetRef.current = v;
+      setOffsetMs(v);
+      if (patchTimer.current) window.clearTimeout(patchTimer.current);
+      patchTimer.current = window.setTimeout(() => {
+        api.updateSong(id, { offsetMs: v }).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      }, 350);
+    },
+    [id],
+  );
+
+  // ---------------------------------------------------------------- loop rAF: relógio + correção do vídeo
+  useEffect(() => {
+    if (!ready) return;
+    let stop = false;
+    const tick = () => {
+      if (stop) return;
+      const eng = audioRef.current;
+      const v = videoRef.current;
+      if (eng && v) {
+        const audioPos = eng.getPosition();
+        const off = offsetRef.current / 1000;
+        const vdFull = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Math.max(0, eng.duration + off);
+        const target = clamp(audioPos + off, 0, vdFull);
+        const drift = v.currentTime - target;
+        const now = performance.now();
+        if (eng.isPlaying()) {
+          if (v.paused && !v.ended && v.readyState >= 2) void v.play().catch(() => {});
+          if (Math.abs(drift) > HARD_SEEK_S) {
+            // erro grande (ex.: depois de pausa longa/aba oculta): busca dura, com cooldown
+            if (now - lastCorrectionRef.current > 800 && v.readyState >= 2) {
+              v.currentTime = target;
+              lastCorrectionRef.current = now;
+              eng.countCorrection();
+            }
+            v.playbackRate = 1;
+          } else if (Math.abs(drift) > DEAD_ZONE_S) {
+            // erro pequeno: alcança sem buscar (buscar trava o decoder do vídeo ~50 ms e realimenta o erro).
+            // ganho 1.5×, limitado a ±8 % da velocidade.
+            const rate = clamp(1 - drift * RATE_GAIN, 1 - MAX_RATE_DELTA, 1 + MAX_RATE_DELTA);
+            if (Math.abs(v.playbackRate - rate) > 0.002) v.playbackRate = rate;
+          } else if (v.playbackRate !== 1) {
+            v.playbackRate = 1;
+          }
+        } else {
+          if (!v.paused) v.pause();
+          if (v.playbackRate !== 1) v.playbackRate = 1;
+          if (Math.abs(drift) > 0.010 && now - lastCorrectionRef.current > 120 && v.readyState >= 1) {
+            v.currentTime = target;
+            lastCorrectionRef.current = now;
+          }
+        }
+        liveRef.current = { audio: audioPos, video: v.currentTime, driftMs: drift * 1000, corrections: eng.getCorrections() };
+        if (now - lastUiRef.current > 80) {
+          lastUiRef.current = now;
+          setPos(audioPos);
+          wsRef.current?.setTime(audioPos);
+          if (debugRef.current) setLive({ ...liveRef.current });
+        }
+      }
+      rafRef.current = window.requestAnimationFrame(tick);
+    };
+    rafRef.current = window.requestAnimationFrame(tick);
+    return () => {
+      stop = true;
+      window.cancelAnimationFrame(rafRef.current);
+    };
+  }, [ready]);
+
+  // ---------------------------------------------------------------- medição de sincronia (aceite)
+  const runMeasure = useCallback(async (): Promise<MeasureResult | null> => {
+    const eng = audioRef.current;
+    const v = videoRef.current;
+    if (!eng || !v) return null;
+    setMeasuringBusy(true);
+    const savedPos = eng.getPosition();
+    const wasPlaying = eng.isPlaying();
+    if (wasPlaying) pauseAll();
+    await new Promise((r) => window.setTimeout(r, 150));
+    const off = offsetRef.current / 1000;
+    const vd = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : eng.duration;
+    const total = Math.min(eng.duration, vd - Math.max(0, off));
+    const points: SyncPoint[] = [];
+    for (let i = 0; i < 10; i++) {
+      const t = (total * (i + 0.5)) / 10;
+      eng.seek(t);
+      await seekVideo(v, t + off);
+      await new Promise((r) => window.setTimeout(r, 90));
+      const audio = eng.getPosition();
+      const video = v.currentTime;
+      points.push({ t, audio, video, driftMs: (video - (audio + off)) * 1000 });
+    }
+    eng.seek(savedPos);
+    await seekVideo(v, savedPos + off);
+    if (wasPlaying) await playAll();
+    const maxAbsMs = Math.max(...points.map((p) => Math.abs(p.driftMs)));
+    const res: MeasureResult = { points, maxAbsMs, ok: maxAbsMs <= DRIFT_LIMIT_MS, offsetMs: offsetRef.current };
+    setMeasure(res);
+    setMeasuringBusy(false);
+    return res;
+  }, [pauseAll, playAll]);
+
+  // ações mais recentes para o loop/window/teclado
+  actionsRef.current = {
+    seek: doSeek,
+    togglePlay: () => {
+      void togglePlay();
+    },
+    pause: pauseAll,
+    play: () => {
+      void playAll();
+    },
+    measureSync: () => runMeasure(),
+    setOffsetMs: applyOffset,
+    setSource: applySource,
+    getState: () => ({
+      ...liveRef.current,
+      playing: audioRef.current?.isPlaying() ?? false,
+      offsetMs: offsetRef.current,
+      source: sourceRef.current,
+      duration: audioRef.current?.duration ?? 0,
+      hasGuitar,
+    }),
+  } as unknown as Record<string, (...args: never[]) => unknown>;
+
+  // API de diagnóstico no window (console / automação)
+  useEffect(() => {
+    if (!ready) return;
+    const w = window as unknown as { rocklabPlayer?: unknown };
+    w.rocklabPlayer = {
+      seek: (t: number) => doSeek(t),
+      play: () => actionsRef.current['play']?.(),
+      pause: () => actionsRef.current['pause']?.(),
+      togglePlay: () => actionsRef.current['togglePlay']?.(),
+      getState: () => actionsRef.current['getState']?.(),
+      setOffsetMs: (ms: number) => actionsRef.current['setOffsetMs']?.(ms as never),
+      setSource: (k: string) => actionsRef.current['setSource']?.(k as never),
+      measureSync: () => actionsRef.current['measureSync']?.(),
+    };
+    return () => {
+      delete w.rocklabPlayer;
+    };
+  }, [ready, doSeek]);
+
+  // atalhos: espaço = play/pause, ←/→ = ±5 s, D = diagnóstico
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const tag = t?.tagName ?? '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t?.isContentEditable) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        actionsRef.current['togglePlay']?.();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const eng = audioRef.current;
+        if (eng) doSeek(eng.getPosition() - 5);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const eng = audioRef.current;
+        if (eng) doSeek(eng.getPosition() + 5);
+      } else if (e.key === 'd' || e.key === 'D') {
+        debugRef.current = !debugRef.current;
+        setDebugOpen(debugRef.current);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [doSeek]);
+
+  // ---------------------------------------------------------------- render
+  if (error) {
+    return (
+      <section>
+        <a
+          className="back"
+          href={`/songs/${id}`}
+          onClick={(e) => {
+            e.preventDefault();
+            navigate(`/songs/${id}`);
+          }}
+        >
+          ← Ficha da música
+        </a>
+        <div className="banner error" role="alert">
+          {error}
+        </div>
+      </section>
+    );
+  }
+
+  const tr = song?.transcription ?? null;
+  // F3.1: preferir o vídeo SEM áudio (video_mute.mp4) — o player é mudo e a correção fina via
+  // playbackRate não trava o pipeline do decoder como acontece com faixa de áudio presente.
+  const videoAsset = song?.assets.find((a) => a.kind === 'VIDEO_MUTE') ?? song?.assets.find((a) => a.kind === 'VIDEO');
+  const srcUrl = videoAsset?.url ?? `/api/songs/${id}/stream/video`;
+  const waveCursorPct = duration > 0 ? (pos / duration) * 100 : 0;
+
+  return (
+    <section className="player-page">
+      <a
+        className="back"
+        href={`/songs/${id}`}
+        onClick={(e) => {
+          e.preventDefault();
+          navigate(`/songs/${id}`);
+        }}
+      >
+        ← {song?.title ?? 'Ficha da música'}
+      </a>
+
+      <header className="song-head">
+        <h1>{song?.title ?? '…'}</h1>
+        <div className="song-meta">
+          <span>{song?.artist ?? '—'}</span>
+          {tr && (
+            <>
+              <span>·</span>
+              <span>
+                {tr.key.root ?? '—'} {tr.key.mode ?? ''}
+              </span>
+              <span>·</span>
+              <span>{tr.bpm ?? '—'} BPM</span>
+              <span>·</span>
+              <span>afinação {tr.tuning}</span>
+            </>
+          )}
+        </div>
+      </header>
+
+      <div className="player-media">
+        <video
+          ref={videoRef}
+          src={srcUrl}
+          muted
+          playsInline
+          preload="auto"
+          onClick={() => {
+            void togglePlay();
+          }}
+        />
+        {loadingMsg && <div className="player-overlay">{loadingMsg}</div>}
+      </div>
+
+      <div className="wave-wrap">
+        <div ref={waveRef} className="wave" />
+        {/* cursor próprio (o do WaveSurfer é o do backend dele; este é o do nosso relógio) */}
+        <div className="wave-playhead" style={{ left: `${waveCursorPct}%` }} aria-hidden />
+        {ready && <div className="wave-peaks-note small muted">clique/arraste na waveform para buscar</div>}
+      </div>
+
+      <div className="transport">
+        <button
+          className="btn"
+          type="button"
+          disabled={!ready}
+          onClick={() => {
+            const eng = audioRef.current;
+            if (eng) doSeek(eng.getPosition() - 5);
+          }}
+          title="−5 s (←)"
+        >
+          ⏪ 5 s
+        </button>
+        <button className="btn primary play-btn" type="button" disabled={!ready} onClick={() => void togglePlay()} title="espaço">
+          {playing ? '⏸ Pausar' : '▶ Tocar'}
+        </button>
+        <button
+          className="btn"
+          type="button"
+          disabled={!ready}
+          onClick={() => {
+            const eng = audioRef.current;
+            if (eng) doSeek(eng.getPosition() + 5);
+          }}
+          title="+5 s (→)"
+        >
+          5 s ⏩
+        </button>
+        <span className="time mono">
+          {fmtDuration(pos)} / {fmtDuration(duration)}
+        </span>
+        <span className="spacer" />
+        <span className="seg" role="group" aria-label="fonte de áudio">
+          <button type="button" className={`btn seg-btn ${source === 'mix' ? 'active' : ''}`} disabled={!ready} onClick={() => applySource('mix')}>
+            Mix
+          </button>
+          <button
+            type="button"
+            className={`btn seg-btn ${source === 'guitar' ? 'active' : ''}`}
+            disabled={!ready || !hasGuitar}
+            onClick={() => applySource('guitar')}
+            title={hasGuitar ? 'só a guitarra isolada (Demucs)' : 'sem stem de guitarra'}
+          >
+            Guitarra
+          </button>
+        </span>
+      </div>
+
+      <div className="transport offset-row">
+        <label htmlFor="offset-ms" className="small muted">
+          Offset vídeo ↔ áudio (ms)
+        </label>
+        <button className="btn" type="button" disabled={!ready} onClick={() => applyOffset(offsetMs - 50)}>
+          −50
+        </button>
+        <button className="btn" type="button" disabled={!ready} onClick={() => applyOffset(offsetMs - 10)}>
+          −10
+        </button>
+        <input
+          id="offset-ms"
+          type="number"
+          className="offset-input mono"
+          value={offsetMs}
+          step={10}
+          min={-5000}
+          max={5000}
+          onChange={(e) => applyOffset(Number(e.target.value) || 0)}
+        />
+        <button className="btn" type="button" disabled={!ready} onClick={() => applyOffset(offsetMs + 10)}>
+          +10
+        </button>
+        <button className="btn" type="button" disabled={!ready} onClick={() => applyOffset(offsetMs + 50)}>
+          +50
+        </button>
+        <span className="small muted">positivo = vídeo adiantado · salvo no banco ao parar de mexer</span>
+      </div>
+
+      <p className="small muted hints">espaço = play/pause · ←/→ = ±5 s · D = diagnóstico &amp; medição de sincronia</p>
+
+      {debugOpen && (
+        <div className="card debug-panel">
+          <div className="debug-grid mono small">
+            <span>áudio</span>
+            <span>{live.audio.toFixed(3)} s</span>
+            <span>vídeo</span>
+            <span>{live.video.toFixed(3)} s</span>
+            <span>Δ (vídeo − áudio − offset)</span>
+            <span className={Math.abs(live.driftMs) <= DRIFT_LIMIT_MS ? 'ok-text' : 'error-text'}>{live.driftMs.toFixed(1)} ms</span>
+            <span>correções de vídeo</span>
+            <span>{live.corrections}</span>
+            <span>fonte</span>
+            <span>{source}</span>
+          </div>
+          <div className="card-actions">
+            <button className="btn primary" type="button" disabled={!ready || measuringBusy} onClick={() => void runMeasure()}>
+              {measuringBusy ? 'medindo…' : 'Medir sincronia (10 pontos)'}
+            </button>
+            {measure && (
+              <span className={`pill ${measure.ok ? 'ready' : 'failed'}`}>
+                máx |Δ| = {measure.maxAbsMs.toFixed(1)} ms {measure.ok ? '✓ ≤ 40 ms' : '✗ > 40 ms'}
+              </span>
+            )}
+          </div>
+          {measure && (
+            <table className="sync-table mono small">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>t alvo (s)</th>
+                  <th>áudio (s)</th>
+                  <th>vídeo (s)</th>
+                  <th>Δ (ms)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {measure.points.map((p, i) => (
+                  <tr key={i}>
+                    <td>{i + 1}</td>
+                    <td>{p.t.toFixed(2)}</td>
+                    <td>{p.audio.toFixed(3)}</td>
+                    <td>{p.video.toFixed(3)}</td>
+                    <td className={Math.abs(p.driftMs) <= DRIFT_LIMIT_MS ? 'ok-text' : 'error-text'}>{p.driftMs.toFixed(1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p className="small muted">
+            O teste pausa, busca 10 pontos ao longo da música (meio de cada décimo), espera o <code>seeked</code> do vídeo e
+            mede Δ = vídeo − (áudio + offset). O mesmo está disponível no console: <code>await window.rocklabPlayer.measureSync()</code>.
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}

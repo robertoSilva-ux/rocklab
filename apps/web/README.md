@@ -42,3 +42,38 @@ Build/checagem: `npm run build` (`tsc --noEmit && vite build`) e `npm run typech
 Notas para a F3: o relógio mestre será o `mix.wav` (vídeo mudo), a `tab.alphatex` vem de
 `data/<sourceKey>/tab.alphatex` (ou do export) e o time-stretch lê a posição do worklet, não de
 `AudioContext.currentTime`.
+
+
+## Player (F3.1)
+
+Rota `/songs/:id/player` (botão **▶ Abrir player** na ficha quando `status=ready`):
+
+- `<video muted>` com `video_mute.mp4` (asset `VIDEO_MUTE`; fallback `VIDEO`) + áudio por **Web Audio**
+  (`src/player/audioEngine.ts`): `mix.wav` e `guitar.wav` são `AudioBufferSourceNode`s criados no
+  **mesmo instante** (mesmo `ctxStart`/offset) com `GainNode` próprio — trocar Mix ↔ Guitarra é só
+  mexer no ganho, sem cortar o som nem perder o tempo, e prepara o mixer da F3.4.
+- **Relógio mestre = o áudio** (`ctx.currentTime`); o loop `requestAnimationFrame` compara
+  `video.currentTime` com `alvo = posiçãoDoÁudio + offsetMs/1000`:
+  - erro ≤ 25 ms: nada; 25–400 ms: **ajuste fino de `playbackRate`** (ganho 2, até ±25 % — possível
+    porque o vídeo é mudo/sem faixa de áudio); > 400 ms: busca dura com cooldown de 800 ms;
+  - pausado: vídeo é pausado e realinhado a cada mudança de posição/offset.
+  - buscar tocando pausa os dois, faz o seek e retoma **juntos** (o decoder do vídeo leva ~100 ms
+    para retomar; sem isso o áudio abria ~140 ms de vantagem a cada busca).
+- Waveform com `wavesurfer.js` 8.1.2 (BSD-3-Clause): picos calculados do buffer já decodificado
+  (sem segundo decode), clique/arraste busca (`interaction`), cursor próprio sobreposto.
+- Transporte: tocar/pausar, ±5 s, atalhos `espaço`, `←/→` (5 s), `D` (diagnóstico); offset em ms
+  (−50/−10/+10/+50 + campo) com `PATCH /api/songs/:id` (debounce 350 ms) — **sobrevive a reload**.
+- **Diagnóstico (tecla D)**: painel ao vivo (áudio, vídeo, Δ, correções) + **Medir sincronia (10
+  pontos)** — pausa, busca δ no meio de cada décimo da música, espera `seeked` e mede
+  `Δ = vídeo − (áudio + offset)`; botão e `await window.rocklabPlayer.measureSync()` no console.
+  `window.rocklabPlayer` também expõe `seek/play/pause/togglePlay/getState/setOffsetMs/setSource`.
+
+### Nota de verificação (bancada)
+
+O Chrome do harness (`headless=new`, sem dispositivo de áudio) **não toca mídia** (qualquer `<video>`
+fica em `readyState=0`; `play()` nunca resolve) — não é bug do app. A verificação real foi feita
+subindo o Chrome for Testing da máquina com `--mute-audio --autoplay-policy=no-user-gesture-required
+--remote-debugging-port=9333` e um cliente CDP mínimo em
+`~/.hermes/cache/scratch/cdp/cdp.mjs` (`nav | eval | click | shot`). Resultado com o Little Wing:
+10 pontos `max |Δ| = 0,0 ms`; tocando, Δ entre −6 e +4 ms com 0 correções duras; offset 150 ms
+persistiu após reload; clique na waveform tocando pulou para 74,3 s com Δ 1,3 ms.
