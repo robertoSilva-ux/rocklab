@@ -1,0 +1,30 @@
+# dependências
+node_modules/
+dist/
+build/
+
+# python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# dados do usuário (nunca versionar mídia/banco)
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# segredos e ambiente
+.env
+.env.*
+!.env.example
+cookies*.txt
+
+# editores / SO
+.vscode/
+.idea/
+.DS_Store
