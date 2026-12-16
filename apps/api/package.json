@@ -11,7 +11,9 @@
     "seed": "tsx prisma/seed.ts",
     "db:check": "tsx scripts/check-db.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "dev": "tsx src/server.ts",
+    "start": "tsx src/server.ts"
   },
   "license": "MIT",
   "devDependencies": {
@@ -21,10 +23,13 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@fastify/cors": "^11.4.3",
     "@prisma/adapter-better-sqlite3": "^7.9.1",
     "@prisma/client": "^7.9.1",
     "better-sqlite3": "^13.0.3",
-    "dotenv": "^18.0.6"
+    "dotenv": "^18.0.6",
+    "fastify": "^5.12.10",
+    "zod": "^4.6.7"
   },
   "overrides": {
     "better-sqlite3": "^13.0.3"
