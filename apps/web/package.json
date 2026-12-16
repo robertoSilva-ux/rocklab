@@ -3,9 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "RockLab — SPA (React + TS + Vite + AlphaTab + WaveSurfer). Esqueleto: implementação na F2/F3.",
+  "description": "RockLab — SPA (React + TS + Vite). F2.4: biblioteca; F3: player (AlphaTab + WaveSurfer).",
   "scripts": {
-    "dev": "echo 'F2.4/F3: implementar a SPA' && exit 1",
-    "build": "echo 'F2.4/F3: implementar a SPA' && exit 1"
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5173",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
   }
 }

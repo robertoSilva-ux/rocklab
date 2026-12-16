@@ -1,0 +1,46 @@
+import { useEffect, useState } from 'react';
+import { LibraryPage } from './pages/LibraryPage';
+import { SongPage } from './pages/SongPage';
+
+export interface NavProps {
+  navigate: (to: string) => void;
+}
+
+function useRoute(): { path: string; navigate: (to: string) => void } {
+  const [path, setPath] = useState(window.location.pathname);
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const navigate = (to: string) => {
+    window.history.pushState({}, '', to);
+    setPath(to);
+  };
+  return { path, navigate };
+}
+
+export function App() {
+  const { path, navigate } = useRoute();
+  const m = /^\/songs\/([^/]+)\/?$/.exec(path);
+  return (
+    <div className="app">
+      <header className="topbar">
+        <a
+          className="brand"
+          href="/"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate('/');
+          }}
+        >
+          <span className="brand-mark">🎸</span> RockLab
+        </a>
+        <span className="brand-sub">estúdio de estudo pessoal — YouTube → guitarra → tablatura, cifra e letra</span>
+      </header>
+      <main className="content">
+        {m ? <SongPage id={decodeURIComponent(m[1]!)} navigate={navigate} /> : <LibraryPage navigate={navigate} />}
+      </main>
+    </div>
+  );
+}
