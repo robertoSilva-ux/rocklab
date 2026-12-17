@@ -73,7 +73,7 @@ Fora do escopo (arquivado): conta de usuário, hospedagem pública, catálogo co
 ### RF06 — Player de estudo
 - `video muted` (arquivo local em cache) + áudio via Web Audio (mesmo `mix.wav`/`guitar.wav`) → sincronia exata por construção.
 - Duas leituras sincronizadas ao mesmo tempo (aba *Cifra* com letra + acordes; aba *Tablatura* animada), troca a qualquer momento.
-- Relógio mestre = posição do áudio reproduzido (AudioContext; com time-stretch, contador de amostras do worklet `@soundtouchjs/core` MPL-2.0). Cursor da tab, notas destacadas, braço, cifras e letra (se houver) são funções puras do tempo.
+- Relógio mestre = posição do áudio reproduzido (F3.1–F3.3: Web Audio; F3.4: **contador de amostras de saída do AudioWorklet** — o worklet do projeto faz time-stretch WSOLA, loop e mixer e reporta a posição a cada 4 quanta; não usa `AudioContext.currentTime`). Cursor da tab, notas destacadas, braço, cifras e letra (se houver) são funções puras do tempo.
 - Controles: play/pause, ±5 s, clique na waveform, **velocidade 50–100%** preservando o tom, **loop A–B**, **mixer** (guitarra isolada / mix / voz), **offset de sincronia em ms** (persistido no projeto).
 
 ### RF07 — Biblioteca e cache persistente
@@ -225,7 +225,7 @@ Contrato de saída do engine: JSON em stdout (resultado) + linhas `PROGRESS <n> 
 | AlphaTab + @coderline/alphatab-vite | MPL-2.0 | 1.9.0 fixo, dependência não modificada (F3.2) |
 | Fonte Bravura (embutida no AlphaTab) | SIL OFL 1.1 | glifos da tablatura |
 | WaveSurfer.js | BSD-3-Clause | 8.1.2, waveform (F3.1) |
-| @soundtouchjs/core | MPL-2.0 | time-stretch (F3.4) |
+| AudioWorklet WSOLA próprio (F3.4) | código do projeto (MIT) | time-stretch 50–100 %, loop A–B e mixer; `@soundtouchjs/core` (MPL-2.0) foi avaliado e **não adotado**: na sonda offline o `Stretch` dele duplicava transientes a 50 % (eco de ~56 ms = `W_out·(1−tempo)`) |
 | jsPDF | MIT | PDF |
 | Prisma / SQLite | Apache 2.0 / domínio público | banco |
 

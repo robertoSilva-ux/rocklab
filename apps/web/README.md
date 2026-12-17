@@ -174,3 +174,60 @@ mesmo card do player, com **abas Cifra ↔ Tablatura**:
   troca ✓ (G#m7 em 4,1 s); Simple Man — 10/10 e 10/10, instrumental ✓ (G#m7 em 1,3 s), troca ✓ (F# em
   11,9 s), inclusive pontos em intervalos instrumentais (linha null, acorde certo) e após o fim da
   cifra (acorde null, linha ainda destacada); no modo só cifras também 10/10.
+
+
+## Estudo ativo (F3.4): time-stretch, loop A–B, mixer
+
+Motor reescrito (`src/player/audioEngine.ts` + `src/player/worklet/rocklabStretch.worklet.ts`) — um
+`AudioWorkletNode` é dono do som e do relógio:
+
+- **Lei do relógio**: o worklet mantém o contador de amostras de saída e envia `{pos, rawPos, loops,
+  mode, outSamples}` a cada 4 quantas (~10,7 ms a 48 kHz) pelo `MessagePort`; `PlayerPage` usa isso
+  como tempo mestre (`eng.getPosition()`), **não** `AudioContext.currentTime`. `outSamples` serve
+  também para a prova do loop (abaixo).
+- **Bundle do worklet**: `import url from './worklet/rocklabStretch.worklet?worker&url'` → a Vite
+  emite um IIFE autocontido (7,8 kB no dist) e `audioWorklet.addModule(url)` carrega; a fonte não
+  importa nada (sem dependência externa).
+- **Time-stretch WSOLA próprio** (50–100 %; card permitia SoundTouch **ou** WSOLA): janela
+  `Hs=23 ms`, crossfade `Lov=10 ms`, hop de análise `Ha=Hs·speed`, busca de correlação em
+  `±R=min(0,35·Ha, 8 ms)` (passo 6 + refino) contra a cauda do frame anterior; transição de
+  velocidade a 100 % passa a copiar amostra a amostra (bit-exata) e voltar ao WSOLA a partir da
+  mesma posição. Validação offline (sinal real de 8 s do Little Wing, 1×/0,75×/0,5×): correlação
+  de **envelope** vs. ideal esticado 0,93–0,98; transiente de ruído de 10 ms a 50 % virou **1 pico
+  de ~12 ms** (sem eco). A sonda descartou `@soundtouchjs/core` 2.1.1: `Stretch.tempo=0.5`
+  reproduziu cada transiente **2× com 56 ms de eco** (= `W_out·(1−tempo)`), e o esquema
+  `SoundTouch pitch + fonte reamostrada` gerou 3 cópias; dependência removida.
+- **Loop A–B**: limites convertidos em **frames inteiros** de 48 kHz no worklet (comprimento exato
+  de amostras); no modo direto o leitor compara `readerPos ≥ loopB` e enrola; no WSOLA a posição
+  lisa (`posFrames`) avança `Hs·speed` por bloco e a travessia de B é calculada analiticamente →
+  evento `wrap {loopIndex, outSamples}`. A cada volta `getPosition()` salta para A (cifra/tab
+  acompanham; o vídeo reposiciona na hora, sem pausar o áudio).
+- **Mixer**: 3 fadas (Mix, Guitarra, Voz — a Voz só aparece se houver stem `VOCALS`), presets
+  "Mix original"/"Só guitarra"; o worklet mistura as faixas **antes** do WSOLA com rampa
+  exponencial ~12 ms por amostra (sem zipper/corte); `setSource` legado virou preset.
+- **UI**: slider de velocidade (50–100 %, passo 5) + atalhos 100/75/50 %; linha Loop A–B (A, B,
+  ligar/desligar, limpar, comprimento em s e ≈ compassos); marcadores **A/B arrastáveis** e região
+  coberta na waveform (além do clique/arraste que continua buscando); vídeo toca com
+  `playbackRate = velocidade` e a correção fina usa a base escalada.
+- **Diagnóstico (tecla D)**: motor (modo, speed, loops, posição bruta), loop atual, RMS da saída
+  (AnalyserNode após o worklet) + botões **Medir em 50 % (10 pontos)** e **Loop A–B (10 repetições
+  de 2 compassos)**, com tabelas; também em `window.rocklabPlayer` (`measureStretchSync`,
+  `measureLoopReps`, `setSpeed/getSpeed`, `setLoop/getLoop`, `setMixer/getMixer`,
+  `getEngineInfo`, `getRms`, `getWrapEvents`).
+- **Medições de aceite** (Chrome real headless com `--mute-audio`, via CDP):
+  - 50 %: `measureStretchSync` toca 10 pontos (seek → play 650 ms de parede → lê o relógio do
+    worklet) e compara cursor da tab (tempo do pixel), cifra no DOM e vídeo. Little Wing: **máx
+    |Δ| cursor 5,3 ms**, vídeo 5,3 ms, cifra 10/10, taxa do relógio 0,489–0,506×. Simple Man:
+    **máx |Δ| cursor 16,0 ms**, vídeo 10,7 ms, cifra 10/10, taxa 0,485–0,499×. (A primeira versão
+    amostrava a cifra inteira e pegava pontos depois do fim da tab — Simple Man tem letra até
+    7:05 e tab até 6:12; a faixa da medição passou a ser a interseção.)
+  - Loop 2 compassos (Simple Man, 119 BPM → 4,0336 s): 11 voltas medidas —
+    **erro por volta 0,000 ms e drift total 0,000 ms** (`outSamples` das travessias exatamente
+    `k·193 613` frames); no modo 50 % as voltas também caem em múltiplos exatos (4,0336 s de
+    saída/volta).
+  - Mixer: alternando mix→guitarra→50/50→mix tocando, posição monotônica (não pausa nem pula);
+    RMS da saída acompanha a fonte escolhida; único vale de RMS (<0,001) em trecho só-guitarra
+    coincidiu com um intervalo em que a guitarra isolada está em silêncio (o baseline sem troca
+    não tem silêncio na mix, então foi checado à parte; a rampa de 12 ms está no worklet).
+  - Regressão F3.1–F3.3 com o motor novo: `measureSync` 0,0 ms; `measureTabSync` 0,0 ms / 10-10
+    destaques; `measureCifraSync` 10/10 linha e acorde + instrumental/troca ✓.

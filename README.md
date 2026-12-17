@@ -47,7 +47,7 @@ Planejamento concluído (v4). Próximo passo: Fase 0 — spikes de viabilidade n
 | Componente | Stack |
 | :-- | :-- |
 | API local | Node.js + TypeScript + Fastify/Express + Prisma + SQLite |
-| Frontend | React + TypeScript + Vite + AlphaTab + WaveSurfer.js + `@soundtouchjs/core` |
+| Frontend | React + TypeScript + Vite + AlphaTab + WaveSurfer.js + AudioWorklet WSOLA próprio (time-stretch/loop/mixer) |
 | Engine | Python 3.11/3.12 (venv próprio) em CLI: `import`, `separate`, `transcribe`, `chords`, `lyrics`, `arrange` |
 | Dados | `rocklab.db` + `data/<videoId>/` (vídeo em cache, `mix.wav`, stems, `events.json`, `tab.alphatex`, `lyrics.lrc`) |
 

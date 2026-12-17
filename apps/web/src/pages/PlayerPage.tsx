@@ -1,7 +1,7 @@
 // Player sincronizado (F3.1): vídeo mudo + áudio Web Audio no mesmo relógio.
 // Relógio mestre = posição do áudio (PlayerAudio); o vídeo é corrigido se |Δ| > 40 ms.
 // Expõe window.rocklabPlayer para diagnóstico/medição automática (aceite da F3.1).
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import WaveSurfer from 'wavesurfer.js';
 import type { NavProps } from '../App';
 import { api, fmtDuration, type SongDetail, type TabData } from '../api';
@@ -70,6 +70,46 @@ interface CifraMeasureResult {
 type PlayerTabKind = 'cifra' | 'tab';
 const TAB_PREF_KEY = 'rocklab.playerTab';
 
+interface MixerState {
+  mix: number;
+  guitar: number;
+  vocals: number;
+}
+interface StretchPoint {
+  t: number;
+  audio: number;
+  wall: number;
+  scaledRate: number;
+  tabInverse: number | null;
+  tabDriftMs: number | null;
+  videoDriftMs: number;
+  cifraLineOk: boolean;
+  cifraChordOk: boolean;
+}
+interface StretchMeasureResult {
+  points: StretchPoint[];
+  ok: boolean;
+  tabMounted: boolean;
+  maxTabDriftMs: number | null;
+  maxVideoDriftMs: number;
+  rateMin: number;
+  rateMax: number;
+  cifraOkCount: number;
+}
+interface LoopMeasureResult {
+  ok: boolean;
+  bpm: number;
+  loopASec: number;
+  loopBSec: number;
+  loopLenSec: number;
+  wraps: number;
+  expectedMs: number;
+  intervalsMs: number[];
+  maxIntervalErrMs: number;
+  totalDriftMs: number;
+  sampleRate: number;
+}
+
 type SourceKind = 'mix' | 'guitar';
 
 const DRIFT_LIMIT_MS = 40;
@@ -127,6 +167,25 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
   const [tabMeasuring, setTabMeasuring] = useState(false);
   const [cifraMeasure, setCifraMeasure] = useState<CifraMeasureResult | null>(null);
   const [cifraMeasuring, setCifraMeasuring] = useState(false);
+  // F3.4: estudo ativo — velocidade, loop A–B, mixer
+  const [speed, setSpeed] = useState(1);
+  const [loopA, setLoopA] = useState<number | null>(null);
+  const [loopB, setLoopB] = useState<number | null>(null);
+  const [loopEnabled, setLoopEnabled] = useState(false);
+  const [mixer, setMixer] = useState<MixerState>({ mix: 1, guitar: 0, vocals: 0 });
+  const [hasVocals, setHasVocals] = useState(false);
+  const [stretchMeasure, setStretchMeasure] = useState<StretchMeasureResult | null>(null);
+  const [stretchBusy, setStretchBusy] = useState(false);
+  const [loopMeasure, setLoopMeasure] = useState<LoopMeasureResult | null>(null);
+  const [loopBusy, setLoopBusy] = useState(false);
+  const [engInfo, setEngInfo] = useState<{ mode: string; speed: number; rawPos: number; loops: number; loop: string; rms: number }>({
+    mode: 'direct',
+    speed: 1,
+    rawPos: 0,
+    loops: 0,
+    loop: '—',
+    rms: 0,
+  });
   const [playerTab, setPlayerTabState] = useState<PlayerTabKind>(() => {
     const saved = typeof window !== 'undefined' ? window.localStorage.getItem(TAB_PREF_KEY) : null;
     return saved === 'tab' || saved === 'cifra' ? saved : 'cifra';
@@ -154,6 +213,15 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
   const tabApiRef = useRef<TabProbeApi | null>(null);
   const cifraApiRef = useRef<CifraProbeApi | null>(null);
   const playerTabRef = useRef<PlayerTabKind>(playerTab);
+  const speedRef = useRef(1);
+  const loopARef = useRef<number | null>(null);
+  const loopBRef = useRef<number | null>(null);
+  const loopEnabledRef = useRef(false);
+  const mixerRef = useRef<MixerState>({ mix: 1, guitar: 0, vocals: 0 });
+  const prevAudioRef = useRef(0);
+  const waveWrapRef = useRef<HTMLDivElement | null>(null);
+  const engInfoRef = useRef(engInfo);
+  engInfoRef.current = engInfo;
   const tabPrefSavedRef = useRef<boolean>(
     typeof window !== 'undefined' && window.localStorage.getItem(TAB_PREF_KEY) !== null,
   );
@@ -206,6 +274,8 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
         const hasVideo = s.assets.some((a) => a.kind === 'VIDEO' || a.kind === 'VIDEO_MUTE');
         const guitar = s.assets.some((a) => a.kind === 'GUITAR');
         setHasGuitar(guitar);
+        const vocals = s.assets.some((a) => a.kind === 'VOCALS');
+        setHasVocals(vocals);
         if (s.status !== 'ready' || !hasMix || !hasVideo) {
           setError('Esta música ainda não tem VIDEO/MIX em cache (ou não está pronta). Abra a ficha da música e reprocesse.');
           setLoadingMsg(null);
@@ -227,7 +297,18 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
             return;
           }
         }
-        eng.setSource('mix');
+        if (vocals) {
+          setLoadingMsg('decodificando o stem da voz…');
+          await eng.loadTrack('vocals', `/api/songs/${id}/stream/vocals`);
+          if (cancelled) {
+            eng.dispose();
+            return;
+          }
+        }
+        const initMixer: MixerState = { mix: 1, guitar: 0, vocals: 0 };
+        mixerRef.current = initMixer;
+        setMixer(initMixer);
+        eng.setTrackGains({ mix: initMixer.mix, guitar: initMixer.guitar, vocals: initMixer.vocals });
         eng.onEnded = () => setPlaying(false);
         setDuration(eng.duration);
         setLoadingMsg('desenhando a waveform…');
@@ -338,14 +419,128 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
     else await playAll();
   }, [pauseAll, playAll]);
 
-  const applySource = useCallback((kind: SourceKind) => {
-    const eng = audioRef.current;
-    if (!eng) return;
-    if (kind === 'guitar' && !eng.hasTrack('guitar')) return;
-    eng.setSource(kind);
+  // F3.4: mixer (faders mix/guitarra/voz), velocidade e loop A–B
+  const applyMixer = useCallback((next: Partial<MixerState>) => {
+    const cur = mixerRef.current;
+    const merged: MixerState = {
+      mix: clamp(next.mix ?? cur.mix, 0, 1),
+      guitar: clamp(next.guitar ?? cur.guitar, 0, 1),
+      vocals: clamp(next.vocals ?? cur.vocals, 0, 1),
+    };
+    mixerRef.current = merged;
+    setMixer(merged);
+    audioRef.current?.setTrackGains({ mix: merged.mix, guitar: merged.guitar, vocals: merged.vocals });
+    // compat: "fonte" para o diagnóstico (mix / guitarra / mistura)
+    const kind: SourceKind = merged.mix >= 0.5 && merged.guitar < 0.25 ? 'mix' : merged.guitar >= 0.5 && merged.mix < 0.25 ? 'guitar' : 'mix';
     sourceRef.current = kind;
     setSource(kind);
   }, []);
+
+  const applySource = useCallback(
+    (kind: SourceKind) => {
+      const eng = audioRef.current;
+      if (!eng) return;
+      if (kind === 'guitar' && !eng.hasTrack('guitar')) return;
+      applyMixer(kind === 'guitar' ? { mix: 0, guitar: 1, vocals: 0 } : { mix: 1, guitar: 0, vocals: 0 });
+    },
+    [applyMixer],
+  );
+
+  const applySpeed = useCallback((v: number) => {
+    const s = clamp(Math.round(v * 100) / 100, 0.5, 1);
+    speedRef.current = s;
+    setSpeed(s);
+    audioRef.current?.setSpeed(s);
+  }, []);
+
+  const applyLoop = useCallback((a: number | null, b: number | null, enabled: boolean) => {
+    const dur = audioRef.current?.duration ?? 0;
+    let na = a == null ? null : clamp(a, 0, dur);
+    let nb = b == null ? null : clamp(b, 0, dur);
+    if (na != null && nb != null && nb <= na + 0.05) nb = null;
+    const en = enabled && na != null && nb != null;
+    loopARef.current = na;
+    loopBRef.current = nb;
+    loopEnabledRef.current = en;
+    setLoopA(na);
+    setLoopB(nb);
+    setLoopEnabled(en);
+    audioRef.current?.setLoop(na, nb, en);
+  }, []);
+
+  /** atualiza só o estado dos marcadores (arrasto na waveform); o motor recebe no pointerup */
+  const previewLoop = useCallback((a: number | null, b: number | null) => {
+    loopARef.current = a;
+    loopBRef.current = b;
+    setLoopA(a);
+    setLoopB(b);
+  }, []);
+
+  const twoBarsSec = useCallback(() => {
+    const bpm = song?.transcription?.bpm ?? 110;
+    const ts = song?.transcription?.timeSignature ?? '4/4';
+    const beats = Number(ts.split('/')[0]) || 4;
+    return (2 * beats * 60) / Math.max(30, bpm);
+  }, [song]);
+
+  const markLoopA = useCallback(() => {
+    const eng = audioRef.current;
+    if (!eng) return;
+    const p = Math.round(eng.getPosition() * 100) / 100;
+    const b = loopBRef.current;
+    if (b != null && b <= p + 0.1) applyLoop(p, null, false);
+    else applyLoop(p, b, b != null);
+  }, [applyLoop]);
+
+  const markLoopB = useCallback(() => {
+    const eng = audioRef.current;
+    if (!eng) return;
+    const p = Math.round(eng.getPosition() * 100) / 100;
+    let a = loopARef.current;
+    if (a == null) a = Math.max(0, Math.round((p - twoBarsSec()) * 100) / 100);
+    if (p <= a + 0.2) return;
+    applyLoop(a, p, true);
+  }, [applyLoop, twoBarsSec]);
+
+  const toggleLoop = useCallback(() => {
+    applyLoop(loopARef.current, loopBRef.current, !loopEnabledRef.current);
+  }, [applyLoop]);
+
+  const clearLoop = useCallback(() => {
+    applyLoop(null, null, false);
+  }, [applyLoop]);
+
+  const startLoopDrag = (which: 'a' | 'b') => (e: ReactPointerEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const el = e.currentTarget;
+    const pid = e.pointerId;
+    try {
+      el.setPointerCapture(pid);
+    } catch {
+      /* ok */
+    }
+    const onMove = (ev: PointerEvent) => {
+      const w = waveWrapRef.current;
+      if (!w) return;
+      const r = w.getBoundingClientRect();
+      const frac = clamp((ev.clientX - r.left) / Math.max(1, r.width), 0, 1);
+      const t = Math.round(frac * (audioRef.current?.duration ?? 0) * 100) / 100;
+      const a = loopARef.current;
+      const b = loopBRef.current;
+      if (which === 'a') previewLoop(clamp(t, 0, (b ?? duration) - 0.05), b);
+      else previewLoop(a ?? 0, clamp(t, (a ?? 0) + 0.05, duration));
+    };
+    const onUp = () => {
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onUp);
+      applyLoop(loopARef.current, loopBRef.current, loopEnabledRef.current);
+    };
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+  };
 
   const applyOffset = useCallback(
     (ms: number) => {
@@ -371,31 +566,41 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
       if (eng && v) {
         const audioPos = eng.getPosition();
         const off = offsetRef.current / 1000;
+        const sp = speedRef.current; // velocidade base do vídeo acompanha o time-stretch
         const vdFull = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Math.max(0, eng.duration + off);
         const target = clamp(audioPos + off, 0, vdFull);
         const drift = v.currentTime - target;
         const now = performance.now();
+        let wrapped = false;
+        if (eng.isPlaying() && audioPos < prevAudioRef.current - 0.25) wrapped = true; // loop A–B voltou para A
+        prevAudioRef.current = audioPos;
         if (eng.isPlaying()) {
           if (v.paused && !v.ended && v.readyState >= 2) void v.play().catch(() => {});
-          if (Math.abs(drift) > HARD_SEEK_S) {
+          if (wrapped) {
+            // loop voltou para A: reposiciona o vídeo imediatamente (sem pausar o áudio)
+            if (v.readyState >= 1) {
+              v.currentTime = target;
+              lastCorrectionRef.current = 0;
+              eng.countCorrection();
+            }
+          } else if (Math.abs(drift) > HARD_SEEK_S) {
             // erro grande (ex.: depois de pausa longa/aba oculta): busca dura, com cooldown
             if (now - lastCorrectionRef.current > 800 && v.readyState >= 2) {
               v.currentTime = target;
               lastCorrectionRef.current = now;
               eng.countCorrection();
             }
-            v.playbackRate = 1;
+            v.playbackRate = sp;
           } else if (Math.abs(drift) > DEAD_ZONE_S) {
             // erro pequeno: alcança sem buscar (buscar trava o decoder do vídeo ~50 ms e realimenta o erro).
-            // ganho 1.5×, limitado a ±8 % da velocidade.
-            const rate = clamp(1 - drift * RATE_GAIN, 1 - MAX_RATE_DELTA, 1 + MAX_RATE_DELTA);
+            const rate = clamp(sp * (1 - drift * RATE_GAIN), 0.25, 2);
             if (Math.abs(v.playbackRate - rate) > 0.002) v.playbackRate = rate;
-          } else if (v.playbackRate !== 1) {
-            v.playbackRate = 1;
+          } else if (Math.abs(v.playbackRate - sp) > 0.002) {
+            v.playbackRate = sp;
           }
         } else {
           if (!v.paused) v.pause();
-          if (v.playbackRate !== 1) v.playbackRate = 1;
+          if (Math.abs(v.playbackRate - sp) > 0.002) v.playbackRate = sp;
           if (Math.abs(drift) > 0.010 && now - lastCorrectionRef.current > 120 && v.readyState >= 1) {
             v.currentTime = target;
             lastCorrectionRef.current = now;
@@ -406,7 +611,19 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
           lastUiRef.current = now;
           setPos(audioPos);
           wsRef.current?.setTime(audioPos);
-          if (debugRef.current) setLive({ ...liveRef.current });
+          if (debugRef.current) {
+            setLive({ ...liveRef.current });
+            const info = eng.getEngineInfo();
+            const lp = eng.getLoop();
+            setEngInfo({
+              mode: info.mode,
+              speed: info.speed,
+              rawPos: info.rawPos,
+              loops: info.loops,
+              loop: lp.a != null && lp.b != null ? `${lp.a.toFixed(2)}–${lp.b.toFixed(2)}${lp.enabled ? '' : ' (off)'}` : '—',
+              rms: eng.getRms(),
+            });
+          }
         }
       }
       rafRef.current = window.requestAnimationFrame(tick);
@@ -617,6 +834,168 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
     return res;
   }, [pauseAll, playAll]);
 
+  // ---------------------------------------------------------------- medição em 50% (aceite F3.4)
+  // Toca a 50% em 10 pontos (seek → play 650 ms → lê relógio do worklet): compara o cursor da tab
+  // (tempo reconstruído do pixel), a linha/acorde da cifra no DOM, o vídeo e a taxa do relógio
+  // (avanço em tempo-fonte por segundo de parede ≈ 0,5).
+  const runMeasureStretch = useCallback(async (): Promise<StretchMeasureResult | null> => {
+    const eng = audioRef.current;
+    if (!eng) return null;
+    setStretchBusy(true);
+    const savedPos = eng.getPosition();
+    const wasPlaying = eng.isPlaying();
+    const savedSpeed = speedRef.current;
+    const prevTab = playerTabRef.current;
+    if (wasPlaying) pauseAll();
+    // garante a aba Tablatura montada/medida (AlphaTab leva ~4 s na primeira vez)
+    if (!tabApiRef.current?.getState().ready) {
+      applyTab('tab', false);
+      for (let i = 0; i < 120 && !tabApiRef.current?.getState().ready; i++) await new Promise((r) => window.setTimeout(r, 100));
+    }
+    await new Promise((r) => window.setTimeout(r, 150));
+    // amostra no trecho em que a tablatura ANDA (no Simple Man a cifra/letra vai até 7:05 e a tab até 6:12)
+    const cRange = cifraApiRef.current?.getRange() ?? { start: 0, end: eng.duration };
+    const tRange = tabApiRef.current?.getTimeRange();
+    let start = Math.max(0, cRange.start, tRange ? tRange.start : 0);
+    let end = Math.min(eng.duration, Math.max(cRange.end, start + 1), tRange ? tRange.end : eng.duration);
+    if (end <= start + 0.5) {
+      start = Math.max(0, tRange ? tRange.start : 0);
+      end = Math.min(eng.duration, tRange ? tRange.end : eng.duration);
+    }
+    const total = Math.max(0.5, end - start);
+    applySpeed(0.5);
+    const points: StretchPoint[] = [];
+    for (let i = 0; i < 10; i++) {
+      const t = start + (total * (i + 0.5)) / 10;
+      eng.seek(t);
+      await new Promise((r) => window.setTimeout(r, 100));
+      const wallStart = performance.now();
+      await playAll();
+      await new Promise((r) => window.setTimeout(r, 650));
+      const audio = eng.getPosition();
+      const wall = (performance.now() - wallStart) / 1000;
+      pauseAll();
+      await new Promise((r) => window.setTimeout(r, 50));
+      const scaled = (audio - t) / Math.max(0.05, wall);
+      const tp = tabApiRef.current?.probeCursor();
+      const tabInverse = tp && Number.isFinite(tp.inverseTime) ? tp.inverseTime : null;
+      const tabDriftMs = tabInverse == null ? null : (tabInverse - audio) * 1000;
+      const cp = cifraApiRef.current?.probeCifra();
+      const v = videoRef.current;
+      const videoDriftMs = v ? (v.currentTime - (audio + offsetRef.current / 1000)) * 1000 : 0;
+      points.push({
+        t,
+        audio,
+        wall,
+        scaledRate: scaled,
+        tabInverse,
+        tabDriftMs,
+        videoDriftMs,
+        cifraLineOk: cp ? cp.lineOk : true,
+        cifraChordOk: cp ? cp.chordOk && cp.panelOk : true,
+      });
+    }
+    applySpeed(savedSpeed);
+    eng.seek(savedPos);
+    if (wasPlaying) await playAll();
+    if (prevTab !== playerTabRef.current) applyTab(prevTab, false);
+    setStretchBusy(false);
+    const tabDrifts = points.map((q) => q.tabDriftMs).filter((x): x is number => x != null);
+    const maxTabDriftMs = tabDrifts.length ? Math.max(...tabDrifts.map(Math.abs)) : null;
+    const maxVideoDriftMs = Math.max(...points.map((q) => Math.abs(q.videoDriftMs)));
+    const rates = points.map((q) => q.scaledRate);
+    const rateMin = Math.min(...rates);
+    const rateMax = Math.max(...rates);
+    const cifraOkCount = points.filter((q) => q.cifraLineOk && q.cifraChordOk).length;
+    const res: StretchMeasureResult = {
+      points,
+      ok:
+        points.length === 10 &&
+        maxTabDriftMs != null &&
+        maxTabDriftMs <= DRIFT_LIMIT_MS &&
+        cifraOkCount === 10 &&
+        rateMin >= 0.42 &&
+        rateMax <= 0.58,
+      tabMounted: maxTabDriftMs != null,
+      maxTabDriftMs,
+      maxVideoDriftMs,
+      rateMin,
+      rateMax,
+      cifraOkCount,
+    };
+    setStretchMeasure(res);
+    return res;
+  }, [pauseAll, playAll, applyTab, applySpeed]);
+
+  // ---------------------------------------------------------------- loop A–B: 10 repetições de 2 compassos (aceite F3.4)
+  const runMeasureLoop = useCallback(async (): Promise<LoopMeasureResult | null> => {
+    const eng = audioRef.current;
+    if (!eng) return null;
+    setLoopBusy(true);
+    const bpm = song?.transcription?.bpm ?? 110;
+    const ts = song?.transcription?.timeSignature ?? '4/4';
+    const beatsPerBar = Number(ts.split('/')[0]) || 4;
+    const barSec = (beatsPerBar * 60) / bpm;
+    const loopLen = 2 * barSec;
+    const dur = eng.duration;
+    let a = Math.min(20, Math.max(1, dur * 0.1));
+    let b = a + loopLen;
+    if (b > dur - 1) {
+      a = Math.max(1, dur - loopLen - 2);
+      b = a + loopLen;
+    }
+    const savedPos = eng.getPosition();
+    const wasPlaying = eng.isPlaying();
+    const savedSpeed = speedRef.current;
+    const savedLoop = { a: loopARef.current, b: loopBRef.current, enabled: loopEnabledRef.current };
+    if (wasPlaying) pauseAll();
+    await new Promise((r) => window.setTimeout(r, 100));
+    applySpeed(1);
+    applyLoop(a, b, true);
+    eng.clearWrapEvents();
+    eng.seek(a);
+    await new Promise((r) => window.setTimeout(r, 120));
+    const sr = eng.context?.sampleRate ?? 48000;
+    const loopFrames = Math.round(b * sr) - Math.round(a * sr);
+    const targetWraps = 11;
+    await playAll();
+    const deadline = performance.now() + (loopLen * (targetWraps + 1) + 6) * 1000;
+    while (eng.getLoopCount() < targetWraps && performance.now() < deadline) {
+      await new Promise((r) => window.setTimeout(r, 150));
+    }
+    pauseAll();
+    const evs = eng
+      .getWrapEvents()
+      .filter((e) => e.loopIndex >= 1 && e.loopIndex <= targetWraps + 1)
+      .sort((x, y) => x.outSamples - y.outSamples);
+    const cuts = [0, ...evs.map((e) => e.outSamples)];
+    const intervalsMs: number[] = [];
+    for (let i = 1; i < cuts.length; i++) intervalsMs.push(((cuts[i]! - cuts[i - 1]!) / sr) * 1000);
+    const expectedMs = (loopFrames / sr) * 1000;
+    const maxIntervalErrMs = intervalsMs.length ? Math.max(...intervalsMs.map((v) => Math.abs(v - expectedMs))) : Infinity;
+    const totalDriftMs = cuts.length >= 3 ? ((cuts[cuts.length - 1]! - cuts[0]!) / sr) * 1000 - (cuts.length - 1) * expectedMs : Infinity;
+    const res: LoopMeasureResult = {
+      ok: evs.length >= targetWraps && maxIntervalErrMs <= 2 && Math.abs(totalDriftMs) <= 2,
+      bpm,
+      loopASec: a,
+      loopBSec: b,
+      loopLenSec: loopLen,
+      wraps: evs.length,
+      expectedMs,
+      intervalsMs,
+      maxIntervalErrMs,
+      totalDriftMs,
+      sampleRate: sr,
+    };
+    setLoopMeasure(res);
+    applyLoop(savedLoop.a, savedLoop.b, savedLoop.enabled);
+    applySpeed(savedSpeed);
+    eng.seek(savedPos);
+    if (wasPlaying) await playAll();
+    setLoopBusy(false);
+    return res;
+  }, [song, pauseAll, playAll, applySpeed, applyLoop]);
+
   const getTimeCb = useCallback(() => audioRef.current?.getPosition() ?? 0, []);
 
   // ações mais recentes para o loop/window/teclado
@@ -638,6 +1017,17 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
     probeCifra: () => cifraApiRef.current?.probeCifra() ?? null,
     setPlayerTab: (k: string) => applyTab(k === 'tab' ? 'tab' : 'cifra'),
     getPlayerTab: () => playerTabRef.current,
+    measureStretchSync: () => runMeasureStretch(),
+    measureLoopReps: () => runMeasureLoop(),
+    setSpeed: (v: number) => applySpeed(Number(v)),
+    getSpeed: () => speedRef.current,
+    setLoop: (a: number | null, b: number | null, enabled?: boolean) => applyLoop(a, b, enabled ?? true),
+    getLoop: () => audioRef.current?.getLoop() ?? { a: null, b: null, enabled: false },
+    setMixer: (m: Partial<MixerState>) => applyMixer(m),
+    getMixer: () => mixerRef.current,
+    getEngineInfo: () => audioRef.current?.getEngineInfo() ?? null,
+    getRms: () => audioRef.current?.getRms() ?? 0,
+    getWrapEvents: () => audioRef.current?.getWrapEvents() ?? [],
     setOffsetMs: applyOffset,
     setSource: applySource,
     getState: () => ({
@@ -671,6 +1061,18 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
       probeCifra: () => actionsRef.current['probeCifra']?.(),
       setPlayerTab: (k: string) => actionsRef.current['setPlayerTab']?.(k as never),
       getPlayerTab: () => actionsRef.current['getPlayerTab']?.(),
+      measureStretchSync: () => actionsRef.current['measureStretchSync']?.(),
+      measureLoopReps: () => actionsRef.current['measureLoopReps']?.(),
+      setSpeed: (v: number) => actionsRef.current['setSpeed']?.(v as never),
+      getSpeed: () => actionsRef.current['getSpeed']?.(),
+      setLoop: (a: number | null, b: number | null, enabled?: boolean) =>
+        actionsRef.current['setLoop']?.(a as never, b as never, enabled as never),
+      getLoop: () => actionsRef.current['getLoop']?.(),
+      setMixer: (m: Partial<MixerState>) => actionsRef.current['setMixer']?.(m as never),
+      getMixer: () => actionsRef.current['getMixer']?.(),
+      getEngineInfo: () => actionsRef.current['getEngineInfo']?.(),
+      getRms: () => actionsRef.current['getRms']?.(),
+      getWrapEvents: () => actionsRef.current['getWrapEvents']?.(),
     };
     return () => {
       delete w.rocklabPlayer;
@@ -777,8 +1179,36 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
         {loadingMsg && <div className="player-overlay">{loadingMsg}</div>}
       </div>
 
-      <div className="wave-wrap">
+      <div className="wave-wrap" ref={waveWrapRef}>
         <div ref={waveRef} className="wave" />
+        {/* F3.4: região e marcadores do loop A–B (arraste para ajustar) */}
+        {loopA != null && loopB != null && duration > 0 && (
+          <div
+            className={`loop-cover ${loopEnabled ? 'on' : ''}`}
+            style={{ left: `${(loopA / duration) * 100}%`, width: `${((loopB - loopA) / duration) * 100}%` }}
+            aria-hidden
+          />
+        )}
+        {loopA != null && (
+          <div
+            className={`loop-mark a ${loopEnabled ? 'on' : ''}`}
+            style={{ left: `${duration > 0 ? (loopA / duration) * 100 : 0}%` }}
+            onPointerDown={startLoopDrag('a')}
+            title="Loop A (arraste para ajustar)"
+          >
+            <span>A</span>
+          </div>
+        )}
+        {loopB != null && (
+          <div
+            className={`loop-mark b ${loopEnabled ? 'on' : ''}`}
+            style={{ left: `${duration > 0 ? (loopB / duration) * 100 : 0}%` }}
+            onPointerDown={startLoopDrag('b')}
+            title="Loop B (arraste para ajustar)"
+          >
+            <span>B</span>
+          </div>
+        )}
         {/* cursor próprio (o do WaveSurfer é o do backend dele; este é o do nosso relógio) */}
         <div className="wave-playhead" style={{ left: `${waveCursorPct}%` }} aria-hidden />
         {ready && <div className="wave-peaks-note small muted">clique/arraste na waveform para buscar</div>}
@@ -859,6 +1289,117 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
           +50
         </button>
         <span className="small muted">positivo = vídeo adiantado · salvo no banco ao parar de mexer</span>
+      </div>
+
+      {/* F3.4: estudo ativo — velocidade (time-stretch), loop A–B e mixer */}
+      <div className="transport study-row">
+        <label htmlFor="speed-range" className="small muted">
+          Velocidade
+        </label>
+        <input
+          id="speed-range"
+          type="range"
+          min={50}
+          max={100}
+          step={5}
+          value={Math.round(speed * 100)}
+          onChange={(e) => applySpeed(Number(e.target.value) / 100)}
+          disabled={!ready}
+          className="speed-range"
+        />
+        <span className="mono small speed-val">{Math.round(speed * 100)}%</span>
+        {[100, 75, 50].map((v) => (
+          <button
+            key={v}
+            type="button"
+            className={`btn seg-btn ${Math.round(speed * 100) === v ? 'active' : ''}`}
+            onClick={() => applySpeed(v / 100)}
+            disabled={!ready}
+          >
+            {v}%
+          </button>
+        ))}
+        <span className="small muted">50–100% sem mudar o tom (WSOLA no AudioWorklet) · vídeo, letra e cifra seguem o relógio do worklet</span>
+      </div>
+
+      <div className="transport loop-row">
+        <label className="small muted">Loop A–B</label>
+        <button type="button" className="btn" onClick={markLoopA} disabled={!ready} title="marcar A na posição atual">
+          A
+        </button>
+        <button type="button" className="btn" onClick={markLoopB} disabled={!ready} title="marcar B na posição atual (sem A, cria 2 compassos para trás)">
+          B
+        </button>
+        <button
+          type="button"
+          className={`btn seg-btn ${loopEnabled ? 'active' : ''}`}
+          onClick={toggleLoop}
+          disabled={!ready || loopA == null || loopB == null}
+        >
+          {loopEnabled ? '⟲ loop ligado' : '⟲ loop desligado'}
+        </button>
+        <button type="button" className="btn" onClick={clearLoop} disabled={!ready || (loopA == null && loopB == null)}>
+          limpar
+        </button>
+        <span className="mono small loop-info">
+          {loopA != null && loopB != null
+            ? `A ${fmtDuration(loopA)} – B ${fmtDuration(loopB)} · ${(loopB - loopA).toFixed(2)} s · ≈ ${((loopB - loopA) / Math.max(0.1, twoBarsSec() / 2)).toFixed(2)} compassos`
+            : loopA != null
+              ? `A em ${fmtDuration(loopA)} — marque B`
+              : 'marque A e B (arraste os marcadores na waveform; B sem A cria 2 compassos antes)'}
+        </span>
+      </div>
+
+      <div className="transport mixer-row">
+        <label className="small muted">Mixer</label>
+        <label className="fader">
+          Mix
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={Math.round(mixer.mix * 100)}
+            onChange={(e) => applyMixer({ mix: Number(e.target.value) / 100 })}
+            disabled={!ready}
+          />
+          <span className="mono small">{Math.round(mixer.mix * 100)}</span>
+        </label>
+        <label className="fader">
+          Guitarra
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={Math.round(mixer.guitar * 100)}
+            onChange={(e) => applyMixer({ guitar: Number(e.target.value) / 100 })}
+            disabled={!ready || !hasGuitar}
+          />
+          <span className="mono small">{Math.round(mixer.guitar * 100)}</span>
+        </label>
+        {hasVocals && (
+          <label className="fader">
+            Voz
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={Math.round(mixer.vocals * 100)}
+              onChange={(e) => applyMixer({ vocals: Number(e.target.value) / 100 })}
+              disabled={!ready}
+            />
+            <span className="mono small">{Math.round(mixer.vocals * 100)}</span>
+          </label>
+        )}
+        <button type="button" className="btn" onClick={() => applyMixer({ mix: 1, guitar: 0, vocals: 0 })} disabled={!ready}>
+          Mix original
+        </button>
+        <button type="button" className="btn" onClick={() => applyMixer({ mix: 0, guitar: 1, vocals: 0 })} disabled={!ready || !hasGuitar}>
+          Só guitarra
+        </button>
+        <span className="small muted">volumes com rampa de ~12 ms no worklet (sem cortar o som)</span>
       </div>
 
       <p className="small muted hints">
@@ -956,6 +1497,14 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
                 return ts ? `${ts.activeCount} / ${ts.highlighted}${ts.solo ? ' · solo' : ''}` : '—';
               })()}
             </span>
+            <span>motor (worklet)</span>
+            <span>
+              {engInfo.mode} · speed {engInfo.speed.toFixed(2)} · loops {engInfo.loops} · pos bruta {engInfo.rawPos.toFixed(3)} s
+            </span>
+            <span>loop A–B</span>
+            <span>{engInfo.loop}</span>
+            <span>RMS da saída</span>
+            <span>{engInfo.rms.toFixed(4)}</span>
           </div>
           <div className="card-actions">
             <button className="btn primary" type="button" disabled={!ready || measuringBusy} onClick={() => void runMeasure()}>
@@ -995,6 +1544,33 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
                 tab: máx |Δ| = {tabMeasure.maxAbsMs.toFixed(1)} ms
                 {tabMeasure.ok ? ' ✓' : ' ✗'} · destaque ok {tabMeasure.pointsOk}/10 · diverge {tabMeasure.hlMismatch}
                 {tabMeasure.soloCheck ? (tabMeasure.soloCheck.ok ? ' · solo ✓' : ' · solo ✗') : ''}
+              </span>
+            )}
+            <button className="btn" type="button" disabled={!ready || stretchBusy} onClick={() => void runMeasureStretch()}>
+              {stretchBusy ? 'medindo 50%…' : 'Medir em 50% (10 pontos)'}
+            </button>
+            <button
+              className="btn"
+              type="button"
+              disabled={!ready || loopBusy}
+              onClick={() => void runMeasureLoop()}
+              title="toca o loop 11 vezes em tempo real (pode levar ~1 min)"
+            >
+              {loopBusy ? 'rodando loop…' : 'Loop A–B (10 repetições de 2 compassos)'}
+            </button>
+            {stretchMeasure && (
+              <span className={`pill ${stretchMeasure.ok ? 'ready' : 'failed'}`}>
+                50%: tab{' '}
+                {stretchMeasure.maxTabDriftMs != null ? `máx |Δ| ${stretchMeasure.maxTabDriftMs.toFixed(1)} ms` : 'n/d'} · cifra{' '}
+                {stretchMeasure.cifraOkCount}/10 · relógio {stretchMeasure.rateMin.toFixed(2)}–{stretchMeasure.rateMax.toFixed(2)}×
+                {stretchMeasure.ok ? ' ✓' : ' ✗'}
+              </span>
+            )}
+            {loopMeasure && (
+              <span className={`pill ${loopMeasure.ok ? 'ready' : 'failed'}`}>
+                loop: {loopMeasure.wraps} voltas · {loopMeasure.loopLenSec.toFixed(2)} s ({loopMeasure.bpm} BPM) · err máx{' '}
+                {loopMeasure.maxIntervalErrMs.toFixed(2)} ms · drift total {loopMeasure.totalDriftMs.toFixed(2)} ms
+                {loopMeasure.ok ? ' ✓' : ' ✗'}
               </span>
             )}
           </div>
@@ -1053,6 +1629,62 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
                     <td>{p.active}</td>
                     <td className={p.hlOk && (p.active === 0 || p.highlighted > 0) ? 'ok-text' : 'error-text'}>{p.highlighted}</td>
                     <td>{p.solo ? 'solo' : 'acorde'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {stretchMeasure && (
+            <table className="sync-table mono small">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>t alvo (s)</th>
+                  <th>posição worklet (s)</th>
+                  <th>Δ cursor tab (ms)</th>
+                  <th>Δ vídeo (ms)</th>
+                  <th>cifra (linha/acorde)</th>
+                  <th>taxa do relógio</th>
+                  <th>parede (s)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stretchMeasure.points.map((q, i) => (
+                  <tr key={i}>
+                    <td>{i + 1}</td>
+                    <td>{q.t.toFixed(2)}</td>
+                    <td>{q.audio.toFixed(3)}</td>
+                    <td className={q.tabDriftMs != null && Math.abs(q.tabDriftMs) <= DRIFT_LIMIT_MS ? 'ok-text' : 'error-text'}>
+                      {q.tabDriftMs != null ? q.tabDriftMs.toFixed(1) : 'n/d'}
+                    </td>
+                    <td>{q.videoDriftMs.toFixed(1)}</td>
+                    <td className={q.cifraLineOk && q.cifraChordOk ? 'ok-text' : 'error-text'}>
+                      {q.cifraLineOk && q.cifraChordOk ? '✓' : '✗'}
+                    </td>
+                    <td>{q.scaledRate.toFixed(2)}×</td>
+                    <td>{q.wall.toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {loopMeasure && (
+            <table className="sync-table mono small">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>intervalo da volta (ms)</th>
+                  <th>esperado (ms)</th>
+                  <th>erro (ms)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loopMeasure.intervalsMs.map((v, i) => (
+                  <tr key={i}>
+                    <td>{i + 1}</td>
+                    <td>{v.toFixed(3)}</td>
+                    <td>{loopMeasure.expectedMs.toFixed(3)}</td>
+                    <td className={Math.abs(v - loopMeasure.expectedMs) <= 2 ? 'ok-text' : 'error-text'}>{(v - loopMeasure.expectedMs).toFixed(3)}</td>
                   </tr>
                 ))}
               </tbody>

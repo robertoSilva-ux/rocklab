@@ -886,3 +886,93 @@ a {
   fill: #fff;
   font-weight: 700;
 }
+
+
+/* ============================== F3.4 — estudo ativo (velocidade, loop, mixer) ============================== */
+.wave-wrap {
+  position: relative;
+}
+.loop-cover {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(224, 57, 43, 0.08);
+  border-left: 1px dashed rgba(224, 57, 43, 0.4);
+  border-right: 1px dashed rgba(224, 57, 43, 0.4);
+  pointer-events: none;
+  z-index: 2;
+}
+.loop-cover.on {
+  background: rgba(224, 57, 43, 0.16);
+  border-color: var(--accent);
+}
+.loop-mark {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 0;
+  z-index: 5;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.loop-mark::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  background: var(--muted);
+}
+.loop-mark span {
+  position: absolute;
+  top: -14px;
+  left: -8px;
+  min-width: 18px;
+  padding: 1px 4px;
+  font-size: 10px;
+  font-weight: 800;
+  text-align: center;
+  border-radius: 4px;
+  background: var(--muted);
+  color: #fff;
+  user-select: none;
+}
+.loop-mark.on::before {
+  background: var(--accent);
+}
+.loop-mark.on span {
+  background: var(--accent);
+}
+.study-row,
+.loop-row,
+.mixer-row {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.speed-range {
+  width: 180px;
+  accent-color: var(--accent);
+}
+.speed-val {
+  min-width: 42px;
+  text-align: right;
+  font-weight: 700;
+}
+.loop-info {
+  color: var(--muted);
+}
+.fader {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.fader input[type='range'] {
+  width: 96px;
+  accent-color: var(--accent);
+}
+.fader span {
+  min-width: 26px;
+  text-align: right;
+}
