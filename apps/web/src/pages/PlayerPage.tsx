@@ -4,8 +4,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import WaveSurfer from 'wavesurfer.js';
 import type { NavProps } from '../App';
-import { api, fmtDuration, type SongDetail } from '../api';
+import { api, fmtDuration, type SongDetail, type TabData } from '../api';
 import { PlayerAudio } from '../player/audioEngine';
+import { TabView, type TabProbeApi } from '../player/TabView';
 
 interface SyncPoint {
   t: number;
@@ -24,6 +25,25 @@ interface LiveState {
   video: number;
   driftMs: number;
   corrections: number;
+}
+interface TabPoint {
+  t: number;
+  cursorTime: number;
+  driftMs: number;
+  slot: number;
+  bar: number;
+  solo: boolean;
+  active: number;
+  highlighted: number;
+  hlOk: boolean;
+}
+interface TabMeasureResult {
+  points: TabPoint[];
+  maxAbsMs: number;
+  ok: boolean;
+  soloCheck: { bar: number; t: number; active: number; highlighted: number; ok: boolean } | null;
+  hlMismatch: number;
+  pointsOk: number;
 }
 
 type SourceKind = 'mix' | 'guitar';
@@ -77,6 +97,10 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
   const [live, setLive] = useState<LiveState>({ audio: 0, video: 0, driftMs: 0, corrections: 0 });
   const [measure, setMeasure] = useState<MeasureResult | null>(null);
   const [measuringBusy, setMeasuringBusy] = useState(false);
+  const [tabData, setTabData] = useState<TabData | null>(null);
+  const [tabError, setTabError] = useState<string | null>(null);
+  const [tabMeasure, setTabMeasure] = useState<TabMeasureResult | null>(null);
+  const [tabMeasuring, setTabMeasuring] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const waveRef = useRef<HTMLDivElement | null>(null);
@@ -92,6 +116,7 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
   const patchTimer = useRef<number | null>(null);
   const actionsRef = useRef<Record<string, (...args: never[]) => unknown>>({});
   const seekResumeRef = useRef(0); // token: busca durante a reprodução pausa os dois e retoma alinhado
+  const tabApiRef = useRef<TabProbeApi | null>(null);
 
   // ---------------------------------------------------------------- carga do áudio + waveform
   useEffect(() => {
@@ -100,6 +125,18 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
     let eng: PlayerAudio | null = null;
     (async () => {
       try {
+        // F3.2: tablatura em paralelo com o decode do áudio
+        const tabPromise = api
+          .getTab(id)
+          .then((t) => {
+            if (!cancelled) {
+              setTabData(t);
+              setTabError(null);
+            }
+          })
+          .catch((e) => {
+            if (!cancelled) setTabError(e instanceof Error ? e.message : String(e));
+          });
         const s = await api.getSong(id);
         if (cancelled) return;
         setSong(s);
@@ -158,6 +195,7 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
         }
         setReady(true);
         setLoadingMsg(null);
+        void tabPromise;
       } catch (e) {
         if (!cancelled) {
           setError(e instanceof Error ? e.message : String(e));
@@ -353,6 +391,76 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
     return res;
   }, [pauseAll, playAll]);
 
+  // ---------------------------------------------------------------- medição do cursor da tablatura (aceite F3.2)
+  const runMeasureTab = useCallback(async (): Promise<TabMeasureResult | null> => {
+    const eng = audioRef.current;
+    const tabApi = tabApiRef.current;
+    if (!eng || !tabApi) return null;
+    setTabMeasuring(true);
+    const savedPos = eng.getPosition();
+    const wasPlaying = eng.isPlaying();
+    if (wasPlaying) pauseAll();
+    await new Promise((r) => window.setTimeout(r, 150));
+    // amostra ao longo do trecho NOTADO (o áudio pode continuar além da tablatura, ex.: outro ao vivo)
+    const range = tabApi.getTimeRange();
+    const start = Math.max(0, range.start);
+    const total = Math.max(0.5, Math.min(eng.duration, range.end) - start);
+    const points: TabPoint[] = [];
+    for (let i = 0; i < 10; i++) {
+      const t = start + (total * (i + 0.5)) / 10;
+      eng.seek(t);
+      await new Promise((r) => window.setTimeout(r, 170));
+      const p = tabApi.probeCursor();
+      if (!p) continue;
+      points.push({
+        t,
+        cursorTime: p.inverseTime,
+        driftMs: p.driftMs,
+        slot: p.slot,
+        bar: p.bar,
+        solo: p.solo,
+        active: p.active.length,
+        highlighted: p.highlighted,
+        hlOk: p.hlInBeatBounds,
+      });
+    }
+    // trecho de solo (compasso sem acorde): o destaque tem de continuar correto
+    let soloCheck: TabMeasureResult['soloCheck'] = null;
+    const cand = tabApi.getSoloCandidate();
+    if (cand) {
+      eng.seek(cand.t);
+      await new Promise((r) => window.setTimeout(r, 200));
+      const p = tabApi.probeCursor();
+      if (p) {
+        soloCheck = {
+          bar: p.bar,
+          t: cand.t,
+          active: p.active.length,
+          highlighted: p.highlighted,
+          ok: p.solo && p.active.length > 0 && p.highlighted === p.active.length && p.hlInBeatBounds,
+        };
+      }
+    }
+    eng.seek(savedPos);
+    if (wasPlaying) await playAll();
+    const maxAbsMs = points.length ? Math.max(...points.map((p) => Math.abs(p.driftMs))) : Infinity;
+    const hlMismatch = points.filter((p) => p.active > 0 && p.highlighted !== p.active).length;
+    const pointsOk = points.filter((p) => p.hlOk && (p.active === 0 || p.highlighted > 0)).length;
+    const res: TabMeasureResult = {
+      points,
+      maxAbsMs,
+      ok: points.length === 10 && maxAbsMs <= DRIFT_LIMIT_MS && hlMismatch === 0 && (soloCheck ? soloCheck.ok : true),
+      soloCheck,
+      hlMismatch,
+      pointsOk,
+    };
+    setTabMeasure(res);
+    setTabMeasuring(false);
+    return res;
+  }, [pauseAll, playAll]);
+
+  const getTimeCb = useCallback(() => audioRef.current?.getPosition() ?? 0, []);
+
   // ações mais recentes para o loop/window/teclado
   actionsRef.current = {
     seek: doSeek,
@@ -364,6 +472,9 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
       void playAll();
     },
     measureSync: () => runMeasure(),
+    measureTabSync: () => runMeasureTab(),
+    getTabState: () => tabApiRef.current?.getState() ?? null,
+    probeTab: () => tabApiRef.current?.probeCursor() ?? null,
     setOffsetMs: applyOffset,
     setSource: applySource,
     getState: () => ({
@@ -389,6 +500,9 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
       setOffsetMs: (ms: number) => actionsRef.current['setOffsetMs']?.(ms as never),
       setSource: (k: string) => actionsRef.current['setSource']?.(k as never),
       measureSync: () => actionsRef.current['measureSync']?.(),
+      measureTabSync: () => actionsRef.current['measureTabSync']?.(),
+      getTabState: () => actionsRef.current['getTabState']?.(),
+      probeTab: () => actionsRef.current['probeTab']?.(),
     };
     return () => {
       delete w.rocklabPlayer;
@@ -579,7 +693,29 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
         <span className="small muted">positivo = vídeo adiantado · salvo no banco ao parar de mexer</span>
       </div>
 
-      <p className="small muted hints">espaço = play/pause · ←/→ = ±5 s · D = diagnóstico &amp; medição de sincronia</p>
+      <p className="small muted hints">
+        espaço = play/pause · ←/→ = ±5 s · D = diagnóstico &amp; medição de sincronia
+      </p>
+
+      {/* F3.2: aba Tablatura — AlphaTab + cursor/destaque próprios + braço virtual */}
+      {tabData && song?.transcription ? (
+        <div className="card player-tab">
+          <TabView
+            data={tabData}
+            transcription={song.transcription}
+            chords={song.transcription.chords}
+            getTime={getTimeCb}
+            playing={playing}
+            apiRef={tabApiRef}
+          />
+        </div>
+      ) : tabError ? (
+        <div className="banner error" role="alert">
+          Tablatura indisponível: {tabError}
+        </div>
+      ) : (
+        <div className="small muted">carregando tablatura…</div>
+      )}
 
       {debugOpen && (
         <div className="card debug-panel">
@@ -595,6 +731,24 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
             <span>fonte</span>
             <span>{source}</span>
           </div>
+          <div className="debug-grid mono small tab-debug-grid">
+            <span>tab: cursor (slot / compasso)</span>
+            <span>
+              {tabApiRef.current?.getState
+                ? (() => {
+                    const ts = tabApiRef.current?.getState();
+                    return ts ? `${ts.cursorSlot} / ${ts.cursorBar} · x=${ts.cursorX.toFixed(1)} y=${ts.cursorY.toFixed(1)}` : '—';
+                  })()
+                : '—'}
+            </span>
+            <span>tab: notas ativas / destacadas</span>
+            <span>
+              {(() => {
+                const ts = tabApiRef.current?.getState();
+                return ts ? `${ts.activeCount} / ${ts.highlighted}${ts.solo ? ' · solo' : ''}` : '—';
+              })()}
+            </span>
+          </div>
           <div className="card-actions">
             <button className="btn primary" type="button" disabled={!ready || measuringBusy} onClick={() => void runMeasure()}>
               {measuringBusy ? 'medindo…' : 'Medir sincronia (10 pontos)'}
@@ -604,7 +758,52 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
                 máx |Δ| = {measure.maxAbsMs.toFixed(1)} ms {measure.ok ? '✓ ≤ 40 ms' : '✗ > 40 ms'}
               </span>
             )}
+            <button
+              className="btn"
+              type="button"
+              disabled={!ready || tabMeasuring || !tabData}
+              onClick={() => void runMeasureTab()}
+            >
+              {tabMeasuring ? 'medindo tab…' : 'Medir cursor da tablatura (10 pontos)'}
+            </button>
+            {tabMeasure && (
+              <span className={`pill ${tabMeasure.ok ? 'ready' : 'failed'}`}>
+                tab: máx |Δ| = {tabMeasure.maxAbsMs.toFixed(1)} ms
+                {tabMeasure.ok ? ' ✓' : ' ✗'} · destaque ok {tabMeasure.pointsOk}/10 · diverge {tabMeasure.hlMismatch}
+                {tabMeasure.soloCheck ? (tabMeasure.soloCheck.ok ? ' · solo ✓' : ' · solo ✗') : ''}
+              </span>
+            )}
           </div>
+          {tabMeasure && (
+            <table className="sync-table mono small">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>t áudio (s)</th>
+                  <th>cursor ← pixel (s)</th>
+                  <th>Δ (ms)</th>
+                  <th>compasso</th>
+                  <th>notas ativas</th>
+                  <th>destacadas</th>
+                  <th>trecho</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tabMeasure.points.map((p, i) => (
+                  <tr key={i}>
+                    <td>{i + 1}</td>
+                    <td>{p.t.toFixed(2)}</td>
+                    <td>{p.cursorTime.toFixed(3)}</td>
+                    <td className={Math.abs(p.driftMs) <= DRIFT_LIMIT_MS ? 'ok-text' : 'error-text'}>{p.driftMs.toFixed(1)}</td>
+                    <td>{p.bar}</td>
+                    <td>{p.active}</td>
+                    <td className={p.hlOk && (p.active === 0 || p.highlighted > 0) ? 'ok-text' : 'error-text'}>{p.highlighted}</td>
+                    <td>{p.solo ? 'solo' : 'acorde'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           {measure && (
             <table className="sync-table mono small">
               <thead>

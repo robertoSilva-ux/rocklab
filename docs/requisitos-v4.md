@@ -222,8 +222,10 @@ Contrato de saída do engine: JSON em stdout (resultado) + linhas `PROGRESS <n> 
 | MuScriptor | pesos CC BY-NC 4.0 | **sim — padrão pessoal** (aceite HF) |
 | Basic Pitch / beat_this | Apache 2.0 / MIT | fallback/benchmark |
 | librosa | ISC | auxiliar |
-| AlphaTab | MPL-2.0 | dependência não modificada, versão fixa |
-| @soundtouchjs/core | MPL-2.0 | time-stretch |
+| AlphaTab + @coderline/alphatab-vite | MPL-2.0 | 1.9.0 fixo, dependência não modificada (F3.2) |
+| Fonte Bravura (embutida no AlphaTab) | SIL OFL 1.1 | glifos da tablatura |
+| WaveSurfer.js | BSD-3-Clause | 8.1.2, waveform (F3.1) |
+| @soundtouchjs/core | MPL-2.0 | time-stretch (F3.4) |
 | jsPDF | MIT | PDF |
 | Prisma / SQLite | Apache 2.0 / domínio público | banco |
 

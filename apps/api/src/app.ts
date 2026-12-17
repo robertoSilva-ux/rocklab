@@ -330,6 +330,23 @@ export function createApp(deps: Deps): FastifyInstance {
     jobEvents.on('progress', onProgress);
   });
 
+  // ---------------- tablatura (F3.2): alphaTex + tab.json, leitura pura sem enfileirar ------
+  app.get('/api/songs/:id/tab', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const song = await prisma.song.findUnique({ where: { id } });
+    if (!song) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'música não encontrada' } });
+    const dir = songDirFor(dataDir, song.sourceKey);
+    const alphaPath = path.join(dir, 'tab.alphatex');
+    const tabPath = path.join(dir, 'tab.json');
+    if (!fs.existsSync(alphaPath) || !fs.existsSync(tabPath)) {
+      return reply.code(404).send({ error: { code: 'TAB_NOT_READY', message: 'tablatura ainda não gerada (rode ARRANGE)' } });
+    }
+    return {
+      alphatex: fs.readFileSync(alphaPath, 'utf8'),
+      tab: JSON.parse(fs.readFileSync(tabPath, 'utf8')),
+    };
+  });
+
   // ---------------- mídia com Range (F2.3) -------------------------------------------
   app.get('/api/songs/:id/stream/:kind', async (req, reply) => {
     const { id, kind } = req.params as { id: string; kind: string };

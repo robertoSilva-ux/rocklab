@@ -544,3 +544,138 @@ a {
   color: var(--muted);
   font-weight: 600;
 }
+
+
+/* ============================== F3.2 — aba Tablatura ============================== */
+.player-tab {
+  margin-top: 14px;
+  padding: 12px;
+}
+.tab-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.tab-head-left {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.solo-pill {
+  background: rgba(224, 57, 43, 0.16);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+/* "papel" da partitura: AlphaTab desenha glifos escuros por padrão */
+.tab-scroll {
+  position: relative;
+  max-height: 470px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #faf8f3;
+  scroll-behavior: smooth;
+}
+.tab-rel {
+  position: relative;
+  width: 100%;
+  min-height: 160px;
+}
+.tab-at {
+  position: relative;
+  width: 100%;
+}
+.tab-at .at-surface {
+  position: relative !important;
+}
+.tab-hl-layer,
+.tab-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.tab-hl-layer {
+  width: 100%;
+  height: 100%;
+}
+.tab-hl {
+  position: absolute;
+  border-radius: 5px;
+  background: rgba(19, 138, 82, 0.28);
+  box-shadow: 0 0 0 1.5px rgba(19, 138, 82, 0.85);
+  transition: opacity 80ms linear;
+}
+.tab-hl.solo {
+  background: rgba(224, 57, 43, 0.26);
+  box-shadow: 0 0 0 1.5px rgba(224, 57, 43, 0.95);
+}
+.tab-cursor {
+  width: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+  box-shadow: 0 0 6px rgba(224, 57, 43, 0.55);
+  will-change: transform;
+}
+.tab-view.is-playing .tab-cursor {
+  background: var(--accent-2);
+}
+.tab-debug-grid {
+  margin-top: 8px;
+}
+
+/* braço virtual */
+.fretboard {
+  margin-top: 10px;
+}
+.fretboard svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.fb-fret-odd {
+  fill: transparent;
+}
+.fb-fret-even {
+  fill: rgba(127, 127, 127, 0.07);
+}
+.fb-nut {
+  fill: var(--text);
+  opacity: 0.85;
+}
+.fb-string {
+  stroke: var(--muted);
+  opacity: 0.75;
+}
+.fb-num {
+  fill: var(--muted);
+}
+.fb-tuning {
+  fill: var(--text);
+  font-weight: 600;
+}
+.fb-dot {
+  fill: var(--muted);
+  opacity: 0.5;
+}
+.fb-note {
+  fill: var(--accent);
+  stroke: #fff;
+  stroke-width: 1.2;
+}
+.fb-note-txt {
+  fill: #fff;
+  font-weight: 700;
+}
+.fb-caption {
+  margin-top: 4px;
+}

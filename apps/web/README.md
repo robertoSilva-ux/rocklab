@@ -77,3 +77,49 @@ subindo o Chrome for Testing da máquina com `--mute-audio --autoplay-policy=no-
 `~/.hermes/cache/scratch/cdp/cdp.mjs` (`nav | eval | click | shot`). Resultado com o Little Wing:
 10 pontos `max |Δ| = 0,0 ms`; tocando, Δ entre −6 e +4 ms com 0 correções duras; offset 150 ms
 persistiu após reload; clique na waveform tocando pulou para 74,3 s com Δ 1,3 ms.
+
+
+## Aba Tablatura (F3.2)
+
+Bloco no player (`src/player/TabView.tsx` + `src/player/tabModel.ts` + `src/player/Fretboard.tsx`):
+
+- **AlphaTab 1.9.0** (MPL-2.0, pacote `@coderline/alphatab` + plugin `@coderline/alphatab-vite` que
+  copia `font/` (Bravura, OFL) e o worker para dev/build) renderiza `tab.alphatex` com
+  `LayoutMode.Page`, `StaveProfile.Tab`,  (gera `apps/web/public/{font,soundfont}` no dev/build; fica fora do git)
+  `core.includeNoteBounds = true`,
+  `core.enableLazyLoading = false` (todas as linhas de uma vez — o Little Wing dá 28 systems,
+  989×2953 px), `player.enablePlayer = false` (o áudio é o nosso Web Audio). Papel claro (#faf8f3)
+  dentro do tema escuro.
+- **Cursor e destaque próprios** (não usamos o cursor do AlphaTab): o relógio é o mesmo
+  `getPosition()` do áudio do player. `tabModel.ts` monta a grade de 16avos a partir de
+  `tab.json` (bars, subdivision, barOffsetBeats) + `transcription.beats` (tempo variável do
+  beat_this, sem BPM fixo) e faz **busca binária** por tempo (`slotPosAt`, `stateAt`).
+  `buildBounds` indexa cada beat alphaTab → slot (soma `displayDuration` para detectar rests
+  fundidos) e cada `NoteBounds` → retângulo por `slot:corda:casa`; **atenção: no modelo do
+  AlphaTab `Note.string` 1 = corda mais GRAVE** (o inverso do alphaTex/do nosso modelo) — a
+  chave usa `7 - note.string`.
+- **Custo do cursor/destaque**: o loop rAF escreve `transform` no cursor (interpolação linear
+  entre `onNotesX` dos beats; na quebra de sistema caminha até o fim da linha e salta no próximo)
+  e só reconstrói os retângulos quando o ataque muda (DOM direto, sem re-render do React). Notas
+  ativas = ataque mais recente com `t ≤ endTime + 0.08` (sustain real do events.json);
+  opacidade do destaque = `0,35 + 0,8·confidence`.
+- **Solo**: definido como no cartão — **compasso sem evento de acorde** (conjunto de compassos
+  com acorde montado por tempo a partir de `transcription.chords`); o destaque fica vermelho e
+  aparece a pill "solo (sem acorde)". O destaque funciona igual em qualquer compasso; nos 3
+  arquivos de teste os acordes cobrem quase tudo (só o último compasso fica sem), então a pill
+  aparece quando falta acorde (ex.: música sem etapa CHORDS).
+- **Braço virtual SVG** (`Fretboard.tsx`): 6 cordas, casas 1–15 numeradas + casa 0, marcadores
+  (3,5,7,9,12½,15), pestana, nomes da afinação (EADGBE/HALF_DOWN/DROP_D), bolinha casa/corda
+  ativas com número do braço e opacidade pela confiança.
+- **Auto-scroll**: rola `.tab-scroll` (altura máx. 470 px) para manter o sistema atual visível
+  (limiar de 350 ms, `behavior: smooth`). Cabeçalho mostra afinação, compasso, BPM, compassos,
+  notas e "notação até mm:ss" (o áudio pode passar do fim da tab — ex.: Simple Man ao vivo: tab
+  até 6:12, áudio 7:13).
+- **Medição (aceite)**: tecla `D` → botão **Medir cursor da tablatura (10 pontos)** ou
+  `await window.rocklabPlayer.measureTabSync()`; `getTabState()`/`probeTab()` para inspeção.
+  O teste pausa, busca 10 pontos ao longo do trecho **notado**, e para cada um reconstrói o
+  tempo a partir do **pixel do cursor** (inverso das âncoras por sistema, `inverseTimeFromCursor`)
+  → `Δ = tempo(pixel) − tempo do áudio`; além disso confere que cada nota ativa tem exatamente um
+  retângulo destacado dentro de um `noteHeadBounds` renderizado e testa o primeiro compasso sem
+  acorde com notas (solo). Resultado medido: Little Wing e Simple Man **máx |Δ| = 0,0 ms** (10/10;
+  tocando, 50 amostras seguidas também 0,0 ms), 0 divergências de destaque, solo ok.

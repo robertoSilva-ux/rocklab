@@ -30,3 +30,5 @@ cookies*.txt
 .vscode/
 .idea/
 .DS_Store
+# gerado pelo plugin @coderline/alphatab-vite a cada dev/build (fontes Bravura + soundfont)
+apps/web/public/

@@ -27,6 +27,7 @@ O loop do runner (polling de 1 s em `Job`, 1 job pesado por vez) roda dentro do 
 | `GET /api/songs/:id` | música + assets + jobs + **transcrição atual** (notes com string/fret, chords, beats, bpmMap, key) + letras + `needsReprocess`/`missingAssets` |
 | `POST /api/songs/:id/process {force?, engine?, model?, instrument?, tuning?, capo?, skipSeparate?}` | (re)enfileira as etapas pendentes/faltantes — **única porta que enfileira** |
 | `PATCH /api/songs/:id {offsetMs?, capo?}` | persiste ajustes do player (offset vídeo↔áudio, capo); devolve a ficha completa |
+| `GET /api/songs/:id/tab` | tablatura do player (F3.2): `{alphatex, tab}` lidos de `tab.alphatex`/`tab.json`; leitura pura, sem Job; 404 `TAB_NOT_READY` se ainda não houver ARRANGE |
 | `DELETE /api/songs/:id` | apaga registros (cascade) + `data/<sourceKey>/` |
 | `GET /api/songs/:id/events` | SSE: `snapshot`, `progress`, `done` (+ heartbeat 15 s) |
 | `GET /api/songs/:id/stream/:kind` | mídia (`video`, `mix`, `guitar`, `vocals`, …, `thumbnail`) com **Range** (206/416) |

@@ -53,6 +53,7 @@ function makeRunner(): EngineRunner {
       } else if (step === 'arrange') {
         lastArrangeTuning = argv[argv.indexOf('--tuning') + 1] ?? null;
         copy('tab_one_8bars.json', 'tab.json');
+        fs.writeFileSync(path.join(songDir, 'tab.alphatex'), '\\title "One"\n\\tempo 102\n\\track "Guitar"\n\\tuning (E4 B3 G3 D3 A2 E2)\n\\ts (4 4)\n\n:16 0.6 2.5 |\n');
       }
       onProgress(100, `${step} ok`);
       return { ok: true, result: { stage: step, engineVersion: '0.4.0' } };
@@ -259,6 +260,28 @@ test('job running órfão volta para queued no boot (requeueOrphanJobs)', async 
   const after = await prisma.job.findUnique({ where: { id: orphan.id } });
   assert.equal(after?.status, 'queued');
   await prisma.job.update({ where: { id: orphan.id }, data: { status: 'failed', message: 'limpeza do teste' } });
+});
+
+test('GET /api/songs/:id/tab devolve alphaTex + tab.json (F3.2) sem enfileirar', async () => {
+  const list = (await app.inject({ method: 'GET', url: '/api/songs' })).json().songs;
+  const song = list.find((s: any) => s.sourceKey === 'aaaaaaaaaaa');
+  const jobsBefore = await prisma.job.count();
+  const r = await app.inject({ method: 'GET', url: `/api/songs/${song.id}/tab` });
+  assert.equal(r.statusCode, 200);
+  const body = r.json();
+  assert.match(body.alphatex, /\\tempo 102/);
+  assert.ok(Array.isArray(body.tab.notes) && body.tab.notes.length > 0);
+  assert.equal(await prisma.job.count(), jobsBefore, 'GET /tab não pode criar Job');
+  assert.equal((await app.inject({ method: 'GET', url: '/api/songs/nao-existe/tab' })).statusCode, 404);
+  // tablatura ausente → 404 TAB_NOT_READY
+  const dataDir = deps.dataDir;
+  const alpha = path.join(dataDir, song.sourceKey, 'tab.alphatex');
+  const saved = fs.readFileSync(alpha);
+  fs.rmSync(alpha);
+  const nf = await app.inject({ method: 'GET', url: `/api/songs/${song.id}/tab` });
+  assert.equal(nf.statusCode, 404);
+  assert.equal(nf.json().error.code, 'TAB_NOT_READY');
+  fs.writeFileSync(alpha, saved);
 });
 
 test('PATCH /api/songs/:id persiste offsetMs (F3.1) e valida', async () => {

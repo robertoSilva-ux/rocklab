@@ -65,6 +65,40 @@ export interface Transcription {
   chords: TranscriptChord[];
 }
 
+// ---- tablatura (F3.2): GET /api/songs/:id/tab ----
+export interface TabNoteJson {
+  startTime: number;
+  slot: number;
+  bar: number;
+  midiNote: number;
+  string: number;
+  fret: number;
+  confidence: number | null;
+  technique: string | null;
+}
+
+export interface TabJson {
+  stage: string;
+  tuning: string;
+  capo: number;
+  tuningMidi: number[];
+  timeSignature: string;
+  bpm: number;
+  stepSeconds: number;
+  gridAnchor: number;
+  barOffsetBeats: number;
+  beatsPerBar: number;
+  subdivision: number;
+  bars: number;
+  notes: TabNoteJson[];
+  droppedOutOfRange: number;
+}
+
+export interface TabData {
+  alphatex: string;
+  tab: TabJson;
+}
+
 export interface LyricLine {
   seq: number;
   startTime: number;
@@ -139,6 +173,7 @@ export const api = {
   deleteSong: (id: string) => req<{ deleted: boolean }>('DELETE', `/api/songs/${encodeURIComponent(id)}`),
   updateSong: (id: string, patch: { offsetMs?: number; capo?: number }) =>
     req<SongDetail>('PATCH', `/api/songs/${encodeURIComponent(id)}`, patch),
+  getTab: (id: string) => req<TabData>('GET', `/api/songs/${encodeURIComponent(id)}/tab`),
 };
 
 export const STAGES = ['IMPORT', 'SEPARATE', 'TRANSCRIBE', 'CHORDS', 'LYRICS', 'ARRANGE'] as const;
