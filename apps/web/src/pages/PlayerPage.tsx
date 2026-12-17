@@ -7,6 +7,7 @@ import type { NavProps } from '../App';
 import { api, fmtDuration, type SongDetail, type TabData } from '../api';
 import { PlayerAudio } from '../player/audioEngine';
 import { TabView, type TabProbeApi } from '../player/TabView';
+import { CifraView, type CifraProbeApi } from '../player/CifraView';
 
 interface SyncPoint {
   t: number;
@@ -45,6 +46,29 @@ interface TabMeasureResult {
   hlMismatch: number;
   pointsOk: number;
 }
+interface CifraPoint {
+  t: number;
+  expLine: number | null;
+  domLine: number | null;
+  expChord: string | null;
+  domChord: string | null;
+  panelChord: string | null;
+  lineOk: boolean;
+  chordOk: boolean;
+  panelOk: boolean;
+}
+interface CifraMeasureResult {
+  points: CifraPoint[];
+  ok: boolean;
+  lineOkCount: number;
+  chordOkCount: number;
+  instrumentalCheck: { t: number; chordName: string; domChord: string | null; domLine: number | null; ok: boolean } | null;
+  chordChangeCheck: { t: number; chordName: string; domChord: string | null; ok: boolean } | null;
+  shapeNow: string | null;
+}
+
+type PlayerTabKind = 'cifra' | 'tab';
+const TAB_PREF_KEY = 'rocklab.playerTab';
 
 type SourceKind = 'mix' | 'guitar';
 
@@ -101,6 +125,17 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
   const [tabError, setTabError] = useState<string | null>(null);
   const [tabMeasure, setTabMeasure] = useState<TabMeasureResult | null>(null);
   const [tabMeasuring, setTabMeasuring] = useState(false);
+  const [cifraMeasure, setCifraMeasure] = useState<CifraMeasureResult | null>(null);
+  const [cifraMeasuring, setCifraMeasuring] = useState(false);
+  const [playerTab, setPlayerTabState] = useState<PlayerTabKind>(() => {
+    const saved = typeof window !== 'undefined' ? window.localStorage.getItem(TAB_PREF_KEY) : null;
+    return saved === 'tab' || saved === 'cifra' ? saved : 'cifra';
+  });
+  // Cifra sempre montada (barata); Tablatura monta na primeira vez que é aberta (AlphaTab é pesado)
+  const [mountedTabs, setMountedTabs] = useState<{ cifra: boolean; tab: boolean }>(() => ({
+    cifra: true,
+    tab: playerTab === 'tab',
+  }));
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const waveRef = useRef<HTMLDivElement | null>(null);
@@ -117,6 +152,27 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
   const actionsRef = useRef<Record<string, (...args: never[]) => unknown>>({});
   const seekResumeRef = useRef(0); // token: busca durante a reprodução pausa os dois e retoma alinhado
   const tabApiRef = useRef<TabProbeApi | null>(null);
+  const cifraApiRef = useRef<CifraProbeApi | null>(null);
+  const playerTabRef = useRef<PlayerTabKind>(playerTab);
+  const tabPrefSavedRef = useRef<boolean>(
+    typeof window !== 'undefined' && window.localStorage.getItem(TAB_PREF_KEY) !== null,
+  );
+
+  // ---------------------------------------------------------------- abas Cifra ↔ Tablatura (F3.3)
+  // A troca só muda qual painel aparece: o relógio/áudio vive aqui e não é tocado.
+  const applyTab = useCallback((k: PlayerTabKind, save = true) => {
+    playerTabRef.current = k;
+    setPlayerTabState(k);
+    setMountedTabs((m) => (m[k] ? m : { ...m, [k]: true }));
+    if (save) {
+      tabPrefSavedRef.current = true;
+      try {
+        window.localStorage.setItem(TAB_PREF_KEY, k);
+      } catch {
+        /* armazenamento indisponível */
+      }
+    }
+  }, []);
 
   // ---------------------------------------------------------------- carga do áudio + waveform
   useEffect(() => {
@@ -142,6 +198,10 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
         setSong(s);
         setOffsetMs(s.offsetMs);
         offsetRef.current = s.offsetMs;
+        // F3.3: sem preferência salva, abre na Cifra quando há letra; senão na Tablatura
+        if (!tabPrefSavedRef.current) {
+          applyTab(s.lyrics.length > 0 ? 'cifra' : 'tab', false);
+        }
         const hasMix = s.assets.some((a) => a.kind === 'MIX');
         const hasVideo = s.assets.some((a) => a.kind === 'VIDEO' || a.kind === 'VIDEO_MUTE');
         const guitar = s.assets.some((a) => a.kind === 'GUITAR');
@@ -459,6 +519,104 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
     return res;
   }, [pauseAll, playAll]);
 
+  // ---------------------------------------------------------------- medição da aba Cifra (aceite F3.3)
+  const runMeasureCifra = useCallback(async (): Promise<CifraMeasureResult | null> => {
+    const eng = audioRef.current;
+    const cifra = cifraApiRef.current;
+    if (!eng || !cifra) return null;
+    setCifraMeasuring(true);
+    const savedPos = eng.getPosition();
+    const wasPlaying = eng.isPlaying();
+    if (wasPlaying) pauseAll();
+    await new Promise((r) => window.setTimeout(r, 150));
+    const range = cifra.getRange();
+    const start = Math.max(0, range.start);
+    const end = Math.min(eng.duration, Math.max(range.end, range.start + 1));
+    const total = Math.max(0.5, end - start);
+    const points: CifraPoint[] = [];
+    const readAt = async (t: number) => {
+      eng.seek(t);
+      await new Promise((r) => window.setTimeout(r, 190));
+      return cifra.probeCifra();
+    };
+    for (let i = 0; i < 10; i++) {
+      const t = start + (total * (i + 0.5)) / 10;
+      const pr = await readAt(t);
+      if (!pr) continue;
+      points.push({
+        t,
+        expLine: pr.expected.lineSeq,
+        domLine: pr.dom.activeLineSeq,
+        expChord: pr.expected.chordName,
+        domChord:
+          pr.dom.activeChordCount === 0
+            ? null
+            : pr.dom.activeChordCount === 1
+              ? pr.dom.activeChordNames[0]!
+              : pr.dom.activeChordNames.join('|'),
+        panelChord: pr.dom.panelChordName,
+        lineOk: pr.lineOk,
+        chordOk: pr.chordOk,
+        panelOk: pr.panelOk,
+      });
+    }
+    const checks = cifra.getChecks();
+    let instrumentalCheck: CifraMeasureResult['instrumentalCheck'] = null;
+    if (checks.instrumental) {
+      const c = checks.instrumental;
+      const pr = await readAt(c.t);
+      if (pr) {
+        instrumentalCheck = {
+          t: c.t,
+          chordName: c.chordName,
+          domChord: pr.dom.activeChordCount === 1 ? pr.dom.activeChordNames[0]! : null,
+          domLine: pr.dom.activeLineSeq,
+          ok:
+            pr.lineOk &&
+            pr.chordOk &&
+            pr.panelOk &&
+            pr.dom.activeLineCount === 0 &&
+            pr.dom.activeChordCount === 1 &&
+            pr.dom.activeChordNames[0] === c.chordName,
+        };
+      }
+    }
+    let chordChangeCheck: CifraMeasureResult['chordChangeCheck'] = null;
+    if (checks.chordChange) {
+      const c = checks.chordChange;
+      const pr = await readAt(c.t);
+      if (pr) {
+        chordChangeCheck = {
+          t: c.t,
+          chordName: c.chordName,
+          domChord: pr.dom.activeChordCount === 1 ? pr.dom.activeChordNames[0]! : null,
+          ok: pr.lineOk && pr.chordOk && pr.panelOk && pr.dom.activeChordCount === 1 && pr.dom.activeChordNames[0] === c.chordName,
+        };
+      }
+    }
+    eng.seek(savedPos);
+    if (wasPlaying) await playAll();
+    const lineOkCount = points.filter((q) => q.lineOk).length;
+    const chordOkCount = points.filter((q) => q.chordOk && q.panelOk).length;
+    const res: CifraMeasureResult = {
+      points,
+      ok:
+        points.length === 10 &&
+        lineOkCount === 10 &&
+        chordOkCount === 10 &&
+        (instrumentalCheck ? instrumentalCheck.ok : true) &&
+        (chordChangeCheck ? chordChangeCheck.ok : true),
+      lineOkCount,
+      chordOkCount,
+      instrumentalCheck,
+      chordChangeCheck,
+      shapeNow: cifra.getState().shapeFrets,
+    };
+    setCifraMeasure(res);
+    setCifraMeasuring(false);
+    return res;
+  }, [pauseAll, playAll]);
+
   const getTimeCb = useCallback(() => audioRef.current?.getPosition() ?? 0, []);
 
   // ações mais recentes para o loop/window/teclado
@@ -475,6 +633,11 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
     measureTabSync: () => runMeasureTab(),
     getTabState: () => tabApiRef.current?.getState() ?? null,
     probeTab: () => tabApiRef.current?.probeCursor() ?? null,
+    measureCifraSync: () => runMeasureCifra(),
+    getCifraState: () => cifraApiRef.current?.getState() ?? null,
+    probeCifra: () => cifraApiRef.current?.probeCifra() ?? null,
+    setPlayerTab: (k: string) => applyTab(k === 'tab' ? 'tab' : 'cifra'),
+    getPlayerTab: () => playerTabRef.current,
     setOffsetMs: applyOffset,
     setSource: applySource,
     getState: () => ({
@@ -503,6 +666,11 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
       measureTabSync: () => actionsRef.current['measureTabSync']?.(),
       getTabState: () => actionsRef.current['getTabState']?.(),
       probeTab: () => actionsRef.current['probeTab']?.(),
+      measureCifraSync: () => actionsRef.current['measureCifraSync']?.(),
+      getCifraState: () => actionsRef.current['getCifraState']?.(),
+      probeCifra: () => actionsRef.current['probeCifra']?.(),
+      setPlayerTab: (k: string) => actionsRef.current['setPlayerTab']?.(k as never),
+      getPlayerTab: () => actionsRef.current['getPlayerTab']?.(),
     };
     return () => {
       delete w.rocklabPlayer;
@@ -697,25 +865,65 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
         espaço = play/pause · ←/→ = ±5 s · D = diagnóstico &amp; medição de sincronia
       </p>
 
-      {/* F3.2: aba Tablatura — AlphaTab + cursor/destaque próprios + braço virtual */}
-      {tabData && song?.transcription ? (
-        <div className="card player-tab">
-          <TabView
-            data={tabData}
-            transcription={song.transcription}
-            chords={song.transcription.chords}
-            getTime={getTimeCb}
-            playing={playing}
-            apiRef={tabApiRef}
-          />
+      {/* F3.3: abas Cifra ↔ Tablatura — trocar de aba não toca no relógio do áudio */}
+      <div className="card player-tab">
+        <div className="tabbar" role="tablist" aria-label="modo de visualização">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={playerTab === 'cifra'}
+            className={`tab-btn ${playerTab === 'cifra' ? 'active' : ''}`}
+            onClick={() => applyTab('cifra')}
+          >
+            Cifra
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={playerTab === 'tab'}
+            className={`tab-btn ${playerTab === 'tab' ? 'active' : ''}`}
+            onClick={() => applyTab('tab')}
+          >
+            Tablatura
+          </button>
+          <span className="spacer" />
+          <span className="small muted">trocar de aba mantém o tempo do áudio</span>
         </div>
-      ) : tabError ? (
-        <div className="banner error" role="alert">
-          Tablatura indisponível: {tabError}
-        </div>
-      ) : (
-        <div className="small muted">carregando tablatura…</div>
-      )}
+
+        {song && (
+          <div className="tab-pane" style={{ display: playerTab === 'cifra' ? 'block' : 'none' }}>
+            <CifraView
+              lyrics={song.lyrics}
+              chords={song.transcription?.chords ?? []}
+              notes={song.transcription?.notes ?? []}
+              getTime={getTimeCb}
+              playing={playing}
+              apiRef={cifraApiRef}
+            />
+          </div>
+        )}
+
+        {mountedTabs.tab && (
+          <div className="tab-pane" style={{ display: playerTab === 'tab' ? 'block' : 'none' }}>
+            {tabData && song?.transcription ? (
+              <TabView
+                data={tabData}
+                transcription={song.transcription}
+                chords={song.transcription.chords}
+                getTime={getTimeCb}
+                playing={playing}
+                apiRef={tabApiRef}
+              />
+            ) : tabError ? (
+              <div className="banner error" role="alert">
+                Tablatura indisponível: {tabError}
+              </div>
+            ) : (
+              <div className="small muted">carregando tablatura…</div>
+            )}
+          </div>
+        )}
+      </div>
 
       {debugOpen && (
         <div className="card debug-panel">
@@ -761,11 +969,27 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
             <button
               className="btn"
               type="button"
-              disabled={!ready || tabMeasuring || !tabData}
+              disabled={!ready || tabMeasuring || !tabData || !mountedTabs.tab}
               onClick={() => void runMeasureTab()}
             >
               {tabMeasuring ? 'medindo tab…' : 'Medir cursor da tablatura (10 pontos)'}
             </button>
+            <button
+              className="btn"
+              type="button"
+              disabled={!ready || cifraMeasuring || !song}
+              onClick={() => void runMeasureCifra()}
+            >
+              {cifraMeasuring ? 'medindo cifra…' : 'Medir cifra (10 pontos)'}
+            </button>
+            {cifraMeasure && (
+              <span className={`pill ${cifraMeasure.ok ? 'ready' : 'failed'}`}>
+                cifra: linha {cifraMeasure.lineOkCount}/10 · acorde {cifraMeasure.chordOkCount}/10
+                {cifraMeasure.instrumentalCheck ? (cifraMeasure.instrumentalCheck.ok ? ' · instrumental ✓' : ' · instrumental ✗') : ''}
+                {cifraMeasure.chordChangeCheck ? (cifraMeasure.chordChangeCheck.ok ? ' · troca ✓' : ' · troca ✗') : ''}
+                {cifraMeasure.ok ? ' ✓' : ' ✗'}
+              </span>
+            )}
             {tabMeasure && (
               <span className={`pill ${tabMeasure.ok ? 'ready' : 'failed'}`}>
                 tab: máx |Δ| = {tabMeasure.maxAbsMs.toFixed(1)} ms
@@ -774,6 +998,36 @@ export function PlayerPage({ id, navigate }: NavProps & { id: string }) {
               </span>
             )}
           </div>
+          {cifraMeasure && (
+            <table className="sync-table mono small">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>t áudio (s)</th>
+                  <th>linha esperada</th>
+                  <th>linha DOM</th>
+                  <th>acorde esperado</th>
+                  <th>acorde DOM</th>
+                  <th>linha</th>
+                  <th>acorde</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cifraMeasure.points.map((q, i) => (
+                  <tr key={i}>
+                    <td>{i + 1}</td>
+                    <td>{q.t.toFixed(2)}</td>
+                    <td>{q.expLine ?? '—'}</td>
+                    <td>{q.domLine ?? '—'}</td>
+                    <td>{q.expChord ?? '—'}</td>
+                    <td>{q.domChord ?? '—'}</td>
+                    <td className={q.lineOk ? 'ok-text' : 'error-text'}>{q.lineOk ? '✓' : '✗'}</td>
+                    <td className={q.chordOk && q.panelOk ? 'ok-text' : 'error-text'}>{q.chordOk && q.panelOk ? '✓' : '✗'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           {tabMeasure && (
             <table className="sync-table mono small">
               <thead>

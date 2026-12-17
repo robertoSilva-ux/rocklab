@@ -123,3 +123,54 @@ Bloco no player (`src/player/TabView.tsx` + `src/player/tabModel.ts` + `src/play
   retângulo destacado dentro de um `noteHeadBounds` renderizado e testa o primeiro compasso sem
   acorde com notas (solo). Resultado medido: Little Wing e Simple Man **máx |Δ| = 0,0 ms** (10/10;
   tocando, 50 amostras seguidas também 0,0 ms), 0 divergências de destaque, solo ok.
+
+
+## Aba Cifra (F3.3)
+
+`src/player/CifraView.tsx` + `src/player/cifraModel.ts` + `src/player/ChordDiagram.tsx`, dentro do
+mesmo card do player, com **abas Cifra ↔ Tablatura**:
+
+- **Abas**: `.tabbar` com os botões; a escolha fica em `localStorage` (`rocklab.playerTab`). Sem
+  preferência salva, abre em **Cifra** quando a música tem letra e em **Tablatura** quando não tem.
+  A Cifra é sempre montada; a Tablatura (AlphaTab é pesada) só monta na primeira vez que é aberta;
+  painéis alternam por `display:none` — o relógio/áudio vive no `PlayerPage` e não é tocado
+  (medido: pausado em 65,9 s, trocar de aba mantém 65,900 s; tocando, a posição continua
+  monotônica e o cursor da tab já monta no ponto certo).
+- **Modelo** (`cifraModel.ts`): `buildCifra` ordena os `ChordEvent`s e as `LyricLine`s; acorde cuja
+  janela cai numa linha é pendurado nela com `charIndex = round(fração do tempo × nº de
+  caracteres)` (monótono na linha); acordes fora de linha (intro, interlúdios, final) viram
+  blocos **só cifras** agrupados por continuidade (gap ≤ 0,35 s). `cifraStateAt` faz busca binária:
+  linha ativa = linha com `start ≤ t ≤ end`; acorde corrente = último acorde iniciado e com
+  `t ≤ end + 0,4 s`; bloco corrente para rolagem.
+- **Alinhamento dos acordes**: a linha é renderizada uma vez e cada acorde é posicionado por
+  **`Range` no nó de texto** (posição real do caractere no DOM, função da fonte proporcional) num
+  `useLayoutEffect` + `ResizeObserver` — nada de `ch`/monospace. Ex.: Little Wing linha 1:
+  D#m@x10, D#m@x140, F#@x229, F#@x337 (sobre as palavras certas).
+- **Linha atual**: classe `.active` (fundo rosado + barra vermelha à esquerda, texto em negrito) e
+  **rolagem automática** suave do `.cifra-scroll` (470 px) mantendo a linha (ou, no modo só
+  cifras, a pill do acorde ativo) visível; throttle de 260 ms.
+- **Painel do acorde atual** (`.cifra-now`): nome grande, `ChordDiagram` (SVG 6 cordas × 5 casas,
+  pestana desenhada quando ≥3 cordas na mesma casa, marcadores `o`/`×` de corda solta/abafada,
+  número da casa base quando ≠ 1), compasso/intervalo/confiança, "cordas 6→1: x x 5 2 1 0",
+  próximo acorde. **Digitação inferida** (`inferChordShape`): classes de altura do nome do acorde
+  (vocabulário diatônico: `""`, `m`, `7`, `m7`, `sus4`; enarmônicos E#=F, Cb=B etc. para a grafia
+  da F2.8) filtram as `NoteEvent`s do compasso (corda/casa do Viterbi), peso = sustain por
+  (corda,casa), melhor casa por corda; caixa base 1 se menor casa ≤ 2, senão a menor casa; notas
+  fora de 5 casas são descartadas; se tudo ficar vazio → "sem digitação inferida". É **heurística
+  de sugestão**, não digitação canônica (ex.: G#m7 em HALF_DOWN deu `x x 5 2 1 0` numa barra e
+  `x x 5 5 1 3` noutra, conforme as notas realmente transcritas em cada compasso).
+- **Sem letra**: `lyrics=[]` → `hasLyrics=false`, pill "modo só cifras (música sem letra)"; todos os
+  acordes viram um bloco de pills com tempo (mm:ss) e o acorde ativo é destacado no próprio pill;
+  sem banner/erro. Testado removendo as 33 `LyricLine` do Simple Man (backup/restauração via
+  Prisma): `lines=0, blocks=1, bigChords=183`, medição ok; e nesse caso (sem preferência salva) a
+  aba inicial vira sozinha **Tablatura**.
+- **Medição (aceite)**: `await window.rocklabPlayer.measureCifraSync()` ou botão no painel `D`;
+  `probeCifra()`, `getCifraState()`, `setPlayerTab('cifra'|'tab')`, `getPlayerTab()`. O teste pausa,
+  busca 10 pontos ao longo do trecho com letra/acordes e compara o **DOM** (`.cifra-line.active`
+  → `data-seq`/texto, `.cifra-chord.active`/`.cifra-bigchord.active` → nome, `.cifra-now-name`)
+  com o esperado do modelo; inclui dois pontos de borda: **trecho instrumental** (bloco sem letra,
+  acorde certo e nenhuma linha ativa) e **troca de acorde real** (t = início do novo acorde + 80 ms).
+  Resultado medido: Little Wing — 10/10 linha, 10/10 acorde+painel, instrumental ✓ (D#m em 0,5 s),
+  troca ✓ (G#m7 em 4,1 s); Simple Man — 10/10 e 10/10, instrumental ✓ (G#m7 em 1,3 s), troca ✓ (F# em
+  11,9 s), inclusive pontos em intervalos instrumentais (linha null, acorde certo) e após o fim da
+  cifra (acorde null, linha ainda destacada); no modo só cifras também 10/10.

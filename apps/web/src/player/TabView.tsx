@@ -249,6 +249,7 @@ export function TabView({ data, transcription, chords, getTime, playing, apiRef 
       api.renderFinished.on(() => {
         if (dead || !api) return;
         buildBounds(api);
+        lastKeyRef.current = ''; // força refazer o destaque com os retângulos novos (renders parciais)
         readyRef.current = true;
         setStatus('ready');
       });
