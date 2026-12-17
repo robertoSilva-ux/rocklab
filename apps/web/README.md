@@ -231,3 +231,38 @@ Motor reescrito (`src/player/audioEngine.ts` + `src/player/worklet/rocklabStretc
     não tem silêncio na mix, então foi checado à parte; a rampa de 12 ms está no worklet).
   - Regressão F3.1–F3.3 com o motor novo: `measureSync` 0,0 ms; `measureTabSync` 0,0 ms / 10-10
     destaques; `measureCifraSync` 10/10 linha e acorde + instrumental/troca ✓.
+
+
+## Editor de tablatura, cifra & letra (F4.1/F4.2) e exportações (F4.3)
+
+- **Rota** `/songs/:id/edit` (`src/pages/EditPage.tsx`), link "✎ Editar" na ficha e atalho na
+  CTA do player. Aba **Tablatura**: grade 6 cordas × 16 avos do compasso (navegação por compasso),
+  célula com nota seleciona, célula vazia prepara inserção; painel da nota com altura
+  ±1/±12 semitons **recalculando o dedilhado local** (custo de casa + distância aos vizinhos),
+  corda, casa, mover slot ←/→, duração ±, técnica (bend/slide/hammer-on/pull-off/ghost), apagar,
+  **♪ Ouvir nota** (oscilador Web Audio + analisador; funciona em headless com `--mute-audio`),
+  desfazer/refazer (pilha de snapshots — atualizações puras, sem mutar dentro do updater de
+  estado, que o StrictMode executa 2×), e lista de versões com "Ativar vN". Salvar chama
+  `PUT /songs/:id/tab` e cria uma versão nova; a anterior fica no histórico.
+  Atalhos de teste/DOM: `window.rocklabEditor` (`getState`, `notes`, `selectCell`, `moveSlot`,
+  `pitch`, `setFret`, `setString`, `tech`, `remove`, `insert`, `undo`, `redo`, `audition`, `save`,
+  `activate`, `setTab`, `editLine`, `saveLyrics`, `restoreLyric`, `lines`, `reviseChord`,
+  `applyChord`, `addChord`, `submitChord`, `deleteChord`).
+- **Aba Cifra & Letra**: letra linha a linha (início/fim, ±100/500 ms, texto, ✂ dividir, ⇩ juntar,
+  remover, nova linha) + revisor de revisões com "Restaurar vN"; acordes em tabela
+  (compasso, início, fim, nome, **confiança**, fonte, aplicar/apagar) e formulário "adicionar
+  acorde". Tudo recarrega o `SongDetail` e vale imediatamente na aba Cifra do player e nas
+  exportações.
+- **Exportações** na ficha (`SongPage`): links de download para `alphatex`, `musicxml`, `mid`,
+  `json`, `txt`, `lrc` (`GET /api/songs/:id/export/:fmt`) e botão **PDF** que chama
+  `src/export/pdfExport.ts` — jsPDF 3.0.4 (MIT) + svg2pdf.js 2.9.0 (MIT), dependências de bundle
+  (chunks extras ~1 MB: jsPDF/html2canvas/purify — só entram no build, não no player).
+  O PDF tem cabeçalho, cifra/letra em Courier com acordes azuis, "Cifra por compasso" e uma página
+  por bloco de 24 compassos com a tablatura desenhada em **SVG próprio** (6 linhas, números de casa,
+  acordes acima, número do compasso, técnicas marcadas) convertida por `doc.svg(...)`.
+  `window.rocklabExport.buildPdf()` devolve o Blob (usado na verificação via CDP).
+- **Verificação** (Chrome headless via CDP; detalhes e números em `docs/aceite.md`): LW edição de
+  nota → v4 (v3 preservada, ativável); player com v4 renderiza e `measureTabSync` 0 ms 10/10; SM
+  letra editada/restaurada (revisões v0–v4) refletida no player (43,6 s sem linha; 46,5 s com linha
+  editada), acorde `G#m7`→`Am` no painel da cifra e nas exportações; PDF de SM com 11 páginas A4
+  (cifra + 8 páginas de tablatura), texto extraível e páginas renderizadas conferidas.

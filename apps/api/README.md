@@ -51,3 +51,25 @@ Cobrem: validação de URL, fluxo completo POST→6 jobs→ready (notas/acordes/
 mesma URL, `force` criando versão nova de Transcription, Range 206/416/200, `needsReprocess`,
 SSE de música pronta, falha propagando (`INVALID_URL` → `BLOCKED_BY_PREVIOUS`), `DELETE`, e
 `requeueOrphanJobs` no boot.
+
+
+## Edição humana, versões e exportações (F4.1–F4.3)
+
+Novas rotas (implementadas em `src/edits.ts`; geradores em `src/tabBuilder.ts` e `src/exports.ts`;
+migração `lyric_revisions` adiciona `LyricRevision`):
+
+| Rota | O que faz |
+| :-- | :-- |
+| `GET /api/songs/:id/transcriptions` | lista as versões da transcrição (`currentVersion`, `edited`, `parentId`, contagens, data) |
+| `PUT /api/songs/:id/tab` | `{baseVersion, notes[]}` → cria **nova Transcription** (version+1, `parentId` = anterior, notas `source: manual`, copia acordes/metadados), ativa como corrente e regrava `tab.alphatex`, `tab.json` e `score.musicxml`; `409 VERSION_CONFLICT` se a base não é a corrente |
+| `POST /api/songs/:id/transcriptions/:version/activate` | torna uma versão antiga corrente (o player e as exportações passam a usá-la) e regrava os derivados |
+| `POST /api/songs/:id/chords` · `PATCH /api/chords/:chordId` · `DELETE /api/chords/:chordId` | cria/edita/apaga acorde (`source: manual`, compasso calculado pela grade quando omitido) |
+| `PUT /api/songs/:id/lyrics` | substitui as linhas e grava um snapshot em `LyricRevision` (na 1ª edição grava **v0 = original**); devolve `{revision, lyrics}` |
+| `GET /api/songs/:id/lyrics/revisions` · `POST /api/songs/:id/lyrics/revisions/:version/restore` | histórico de letras e restauração (cria nova revisão; aceita v0) |
+| `GET /api/songs/:id/export` | lista os 7 formatos (o `pdf` é gerado no navegador) |
+| `GET /api/songs/:id/export/:fmt` | `alphatex` · `musicxml` (3.1, pauta de tablatura: clef TAB + 6 linhas + afinação, `<technical><string>/<fret>`, técnicas) · `mid` (SMF tipo 1, 480 TPQ, 2 tracks, programa 29, mapa de tempo) · `json` (rocklab-study/1: song + transcription + lyrics + tab + alphatex) · `txt` (cifra por compasso + letra com cifras) · `lrc`; `Content-Disposition: attachment; filename="<sourceKey>-v<version>.<ext>"` |
+
+O `GET /api/songs/:id` passou a incluir `transcription.parentId` e `chord.id`, e a usar a
+**transcrição corrente** (`Song.currentTranscriptionId`; fallback para a de maior versão).
+Os derivados da versão corrente também ficam no diretório da música (`tab.alphatex`, `tab.json`,
+`score.musicxml`). Testes em `test/edits.test.ts` (13 no total com `npm test`).

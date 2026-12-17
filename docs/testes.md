@@ -25,3 +25,24 @@ Para o trecho monofônico (solo, 8 compassos) da música (a) — e, se der, do s
 - One: EADGBE (E menor).
 - Little Wing: **HALF_DOWN** (Eb Ab Db Gb Bb Eb — Hendrix meio-tom abaixo; escrita em E menor).
 - Simple Man (live): **HALF_DOWN** (24 notas em Eb2; a Wikipédia diz que todos os violões do Simple Man foram gravados meio-tom abaixo; o EADGBE do Acousterr não vale para esta gravação).
+
+
+## F4 — editor, versões e exportações (17/12/2026)
+
+- API: `npm test` em `apps/api` → **13 testes** (os 10 anteriores + `test/edits.test.ts` com F4.1
+  versões/conflito/ativação e derivados regravados, F4.2 acordes + letra com revisão v0 e
+  restauração, F4.3 exportações com alphaTex/MusicXML(`clef TAB`)/MIDI(`MThd` tipo 1)/JSON/txt/lrc,
+  lista de 7 formatos e 404/400).
+- Engine: `make test` → **48 testes** (inalterado; o spike F4.5 é script à parte).
+- Web: `npm run build` ok; medições manuais no Chrome real (CDP) registradas em `docs/aceite.md`
+  (edição de nota com audição/unidade, tab sincronizada na versão editada, letra e acorde editados
+  refletidos no player e nas exportações, PDF renderizado e conferido visualmente).
+- Validação independente dos formatos: alphaTab 1.9.0 (`importer.AlphaTexImporter` em Node),
+  `music21` (MusicXML e MIDI sem warnings), `mido`/`pretty_midi` (SMF tipo 1, 3035 notas, 107
+  tempos), `pdftotext`/`pdftoppm` (PDF de 11 páginas). **MuseScore não está instalado na máquina** —
+  se ele existir, abrir os `.mid`/`.musicxml` exportados para conferência visual.
+- Spike de timbre (F4.5): `engine/.venv/bin/python spike/f4_timbre.py --json saida.json` (~64 s);
+  números e leitura em `docs/spike-timbre.md`.
+
+Pendência do §8 ainda em aberto: **gabarito manual de notas (≥ 80 % em trecho monofônico)** —
+aguarda o trecho/transcrição de referência do Roberto (sugestão: solo de 8 compassos de One).

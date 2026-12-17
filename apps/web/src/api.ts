@@ -36,6 +36,7 @@ export interface TranscriptNote {
 }
 
 export interface TranscriptChord {
+  id?: string;
   measure: number;
   startTime: number;
   endTime: number;
@@ -48,6 +49,7 @@ export interface TranscriptChord {
 export interface Transcription {
   id: string;
   version: number;
+  parentId?: string | null;
   instrument: string;
   engine: string;
   engineVersion: string | null;
@@ -174,6 +176,52 @@ export const api = {
   updateSong: (id: string, patch: { offsetMs?: number; capo?: number }) =>
     req<SongDetail>('PATCH', `/api/songs/${encodeURIComponent(id)}`, patch),
   getTab: (id: string) => req<TabData>('GET', `/api/songs/${encodeURIComponent(id)}/tab`),
+  // ---- F4.1/F4.2/F4.3: edição humana, versões e exportações ----
+  listTranscriptions: (id: string) =>
+    req<{
+      currentVersion: number | null;
+      transcriptions: Array<{
+        id: string;
+        version: number;
+        parentId: string | null;
+        engine: string;
+        engineVersion: string | null;
+        model: string | null;
+        tuning: string;
+        capo: number;
+        edited: boolean;
+        notesCount: number;
+        chordsCount: number;
+        current: boolean;
+        createdAt: string;
+      }>;
+    }>('GET', `/api/songs/${encodeURIComponent(id)}/transcriptions`),
+  saveTab: (id: string, baseVersion: number, notes: Array<Omit<TranscriptNote, 'source'>>) =>
+    req<{ saved: boolean; previousVersion: number; version: number; detail: SongDetail }>('PUT', `/api/songs/${encodeURIComponent(id)}/tab`, {
+      baseVersion,
+      notes,
+    }),
+  activateTranscription: (id: string, version: number) =>
+    req<{ activated: boolean; version: number; detail: SongDetail }>('POST', `/api/songs/${encodeURIComponent(id)}/transcriptions/${version}/activate`),
+  createChord: (id: string, body: { startTime: number; endTime?: number; chordName: string; measure?: number }) =>
+    req<{ chord: TranscriptChord }>('POST', `/api/songs/${encodeURIComponent(id)}/chords`, body),
+  patchChord: (chordId: string, patch: { chordName?: string; startTime?: number; endTime?: number; measure?: number }) =>
+    req<{ chord: TranscriptChord }>('PATCH', `/api/chords/${encodeURIComponent(chordId)}`, patch),
+  deleteChord: (chordId: string) => req<{ deleted: boolean }>('DELETE', `/api/chords/${encodeURIComponent(chordId)}`),
+  saveLyrics: (id: string, lines: Array<{ seq?: number; startTime: number; endTime: number; text: string }>, note?: string) =>
+    req<{ saved: boolean; revision: number; lyrics: LyricLine[] }>('PUT', `/api/songs/${encodeURIComponent(id)}/lyrics`, { lines, note }),
+  listLyricRevisions: (id: string) =>
+    req<{
+      revisions: Array<{ version: number; note: string | null; linesCount: number; preview: string[]; createdAt: string }>;
+    }>('GET', `/api/songs/${encodeURIComponent(id)}/lyrics/revisions`),
+  restoreLyricRevision: (id: string, version: number) =>
+    req<{ restoredFrom: number; saved: boolean; revision: number; lyrics: LyricLine[] }>(
+      'POST',
+      `/api/songs/${encodeURIComponent(id)}/lyrics/revisions/${version}/restore`,
+    ),
+  listExports: (id: string) =>
+    req<{ exports: Array<{ format: string; label: string; url: string | null; clientSide: boolean }> }>('GET', `/api/songs/${encodeURIComponent(id)}/export`),
+  exportUrl: (id: string, fmt: string) => `/api/songs/${encodeURIComponent(id)}/export/${fmt}`,
 };
 
 export const STAGES = ['IMPORT', 'SEPARATE', 'TRANSCRIBE', 'CHORDS', 'LYRICS', 'ARRANGE'] as const;

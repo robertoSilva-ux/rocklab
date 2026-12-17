@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NavProps } from '../App';
 import { api, fmtDuration, STAGES, type JobSummary, type SongDetail } from '../api';
+import { buildSongPdf, downloadBlob } from '../export/pdfExport';
 
 const STEP_LABEL: Record<string, string> = {
   IMPORT: 'Importar (yt-dlp + mix.wav)',
@@ -38,6 +39,7 @@ export function SongPage({ id, navigate }: NavProps & { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [steps, setSteps] = useState<Record<string, JobSummary>>({});
   const [busy, setBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const esRef = useRef<EventSource | null>(null);
 
   const load = useCallback(async () => {
@@ -124,6 +126,34 @@ export function SongPage({ id, navigate }: NavProps & { id: string }) {
     }
   }
 
+  // F4.3: helper para gerar o PDF via console/testes (mesmo caminho do botão)
+  useEffect(() => {
+    (window as any).rocklabExport = {
+      buildPdf: async () => {
+        const s = await api.getSong(id);
+        const tab = await api.getTab(id);
+        return buildSongPdf(s, tab);
+      },
+    };
+    return () => {
+      delete (window as any).rocklabExport;
+    };
+  }, [id]);
+
+  async function onExportPdf() {
+    if (!song) return;
+    setPdfBusy(true);
+    try {
+      const tabData = await api.getTab(id);
+      const blob = await buildSongPdf(song, tabData);
+      downloadBlob(blob, `${song.sourceKey}-v${song.transcription?.version ?? 1}.pdf`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
   if (!song) {
     return (
       <section>
@@ -186,6 +216,9 @@ export function SongPage({ id, navigate }: NavProps & { id: string }) {
           <span>Vídeo e áudio estão em cache — abra o player sincronizado (F3).</span>
           <button className="btn primary" type="button" onClick={() => navigate(`/songs/${song.id}/player`)}>
             ▶ Abrir player
+          </button>
+          <button className="btn" type="button" onClick={() => navigate(`/songs/${song.id}/edit`)}>
+            ✎ Editar tablatura / cifra &amp; letra
           </button>
         </div>
       )}
@@ -319,6 +352,35 @@ export function SongPage({ id, navigate }: NavProps & { id: string }) {
         </div>
       ) : (
         <p className="muted">A transcrição aparece quando a etapa ARRANGE terminar.</p>
+      )}
+
+      {tr && (
+        <>
+          <h2>Exportar (F4.3)</h2>
+          <div className="card export-card">
+            <div className="export-row">
+              {[
+                ['alphatex', 'AlphaTex (.alphatex)'],
+                ['musicxml', 'MusicXML (.musicxml)'],
+                ['mid', 'MIDI (.mid)'],
+                ['json', 'JSON completo (.json)'],
+                ['txt', 'Cifra + letra (.txt)'],
+                ['lrc', 'Letra (.lrc)'],
+              ].map(([fmt, label]) => (
+                <a key={fmt} className="btn" href={api.exportUrl(song.id, fmt!)} download>
+                  {label}
+                </a>
+              ))}
+              <button className="btn" type="button" disabled={pdfBusy} onClick={() => void onExportPdf()}>
+                {pdfBusy ? 'gerando PDF…' : 'PDF (.pdf)'}
+              </button>
+            </div>
+            <p className="small muted">
+              Exportados a partir da versão corrente (v{tr.version}) — tablatura e cifra refletem edições manuais; o PDF é
+              montado no navegador (jsPDF + svg2pdf, ambos MIT) com a cifra/letra e a tablatura desenhada em SVG.
+            </p>
+          </div>
+        </>
       )}
 
       <div className="page-actions">

@@ -35,6 +35,7 @@ model Song {
   assets               Asset[]
   jobs                 Job[]
   lyricLines           LyricLine[]
+  lyricRevisions       LyricRevision[]
 }
 
 model Asset {
@@ -153,4 +154,19 @@ model LyricLine {
   song Song @relation(fields: [songId], references: [id], onDelete: Cascade)
 
   @@index([songId, seq])
+}
+
+// F4.2: versões da letra (cada save/histórico guarda um snapshot das linhas)
+model LyricRevision {
+  id        String   @id @default(cuid())
+  songId    String
+  version   Int
+  linesJson String // [{seq,startTime,endTime,text,source,wordTimings}]
+  note      String?
+  createdAt DateTime @default(now())
+
+  song Song @relation(fields: [songId], references: [id], onDelete: Cascade)
+
+  @@unique([songId, version])
+  @@index([songId])
 }

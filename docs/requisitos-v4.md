@@ -7,6 +7,8 @@
 **Plataforma:** aplicação web local (servidor na máquina + navegador)
 **Escopo em uma frase:** importar um vídeo do YouTube, isolar a guitarra/violão, gerar tablatura + cifras e **guardar tudo no banco** — na segunda vez que a música é aberta, nada é processado de novo.
 
+> **Estado em 17/12/2026:** Fases 0–4 concluídas — ver [`docs/aceite.md`](aceite.md) (evidências e a única pendência: gabarito manual de ≥ 80 % das notas). Spike de timbre (F4.5) em [`docs/spike-timbre.md`](spike-timbre.md).
+
 ---
 
 ## 0. O que mudou (v3 → v4)
@@ -226,8 +228,10 @@ Contrato de saída do engine: JSON em stdout (resultado) + linhas `PROGRESS <n> 
 | Fonte Bravura (embutida no AlphaTab) | SIL OFL 1.1 | glifos da tablatura |
 | WaveSurfer.js | BSD-3-Clause | 8.1.2, waveform (F3.1) |
 | AudioWorklet WSOLA próprio (F3.4) | código do projeto (MIT) | time-stretch 50–100 %, loop A–B e mixer; `@soundtouchjs/core` (MPL-2.0) foi avaliado e **não adotado**: na sonda offline o `Stretch` dele duplicava transientes a 50 % (eco de ~56 ms = `W_out·(1−tempo)`) |
-| jsPDF | MIT | PDF |
+| jsPDF | MIT (3.0.4) | montagem do PDF no navegador (F4.3) |
+| svg2pdf.js | MIT (2.9.0) | converte o SVG da tablatura para vetor dentro do jsPDF (F4.3) |
 | Prisma / SQLite | Apache 2.0 / domínio público | banco |
+| music21, mido, pretty_midi (só validação) | BSD-3 / MIT / MIT | usados **apenas** para validar as exportações MusicXML/MIDI no aceite (F4.4); não são dependências do app |
 
 Ambiente desta máquina: RTX 3050 6 GB (driver 620), 31 GB RAM, 28 threads, ffmpeg 9, Python do sistema 3.14 → **venv do engine precisa de 3.11/3.12** (PyTorch ainda sem roda para 3.14).
 

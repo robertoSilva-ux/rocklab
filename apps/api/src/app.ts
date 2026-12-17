@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
 import type { Deps } from './songs.js';
 import { createSongFromUrl, enqueueJobs, jobEvents, songDirFor, videoIdFromUrl } from './songs.js';
+import { registerEditRoutes } from './edits.js';
 
 const CreateSongBody = z.object({ url: z.string().min(8) });
 const PatchSongBody = z
@@ -71,23 +72,22 @@ async function songDetail(prisma: PrismaClient, dataDir: string, id: string) {
       assets: { orderBy: { kind: 'asc' } },
       jobs: { orderBy: { createdAt: 'asc' } },
       lyricLines: { orderBy: { seq: 'asc' } },
-      transcriptions: {
-        orderBy: { version: 'desc' },
-        take: 1,
-        include: {
-          noteEvents: { orderBy: { startTime: 'asc' } },
-          chordEvents: { orderBy: { startTime: 'asc' } },
-        },
-      },
     },
   });
   if (!song) return null;
+  // F4.1: o player usa a TRANSCRIÇÃO CORRENTE (pode ser uma versão antiga reativada)
+  const trInclude = {
+    noteEvents: { orderBy: { startTime: 'asc' as const } },
+    chordEvents: { orderBy: { startTime: 'asc' as const } },
+  };
+  const tr =
+    (song.currentTranscriptionId ? await prisma.transcription.findUnique({ where: { id: song.currentTranscriptionId }, include: trInclude }) : null) ??
+    (await prisma.transcription.findFirst({ where: { songId: id }, orderBy: { version: 'desc' }, include: trInclude }));
 
   const missing: string[] = [];
   for (const a of song.assets) {
     if (!fs.existsSync(path.join(dataDir, a.relativePath))) missing.push(a.kind);
   }
-  const tr = song.transcriptions[0] ?? null;
   const needsReprocess = song.status !== 'ready' || !song.currentTranscriptionId || missing.length > 0;
 
   return {
@@ -119,6 +119,7 @@ async function songDetail(prisma: PrismaClient, dataDir: string, id: string) {
     transcription: tr && {
       id: tr.id,
       version: tr.version,
+      parentId: tr.parentId,
       instrument: tr.instrument,
       engine: tr.engine,
       engineVersion: tr.engineVersion,
@@ -144,6 +145,7 @@ async function songDetail(prisma: PrismaClient, dataDir: string, id: string) {
         source: n.source,
       })),
       chords: tr.chordEvents.map((c) => ({
+        id: c.id,
         measure: c.measure,
         startTime: c.startTime,
         endTime: c.endTime,
@@ -331,6 +333,8 @@ export function createApp(deps: Deps): FastifyInstance {
   });
 
   // ---------------- tablatura (F3.2): alphaTex + tab.json, leitura pura sem enfileirar ------
+  registerEditRoutes(app, { prisma, dataDir, getDetail: (songId: string) => songDetail(prisma, dataDir, songId) });
+
   app.get('/api/songs/:id/tab', async (req, reply) => {
     const { id } = req.params as { id: string };
     const song = await prisma.song.findUnique({ where: { id } });
